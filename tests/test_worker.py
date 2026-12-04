@@ -25,9 +25,9 @@ def test_jobs_are_independent():
     def bad():
         raise RuntimeError("secret")
     run(Stop(), {"LOYVERSE_API_TOKEN":"fake","BREWFORECAST_EMAIL_ENABLED":"1"},
-        clock=lambda:0, sync_job=bad, email_job=lambda:called.append(1))
+        clock=lambda:0, sync_job=bad, email_job=lambda:called.append(1), backup_job=lambda env:None)
     assert called == [1]
-    run(Stop(), {}, clock=lambda:0)
+    run(Stop(), {"BREWFORECAST_BACKUP_ENABLED":"0"}, clock=lambda:0)
 
 
 def test_main(tmp_path, monkeypatch):
