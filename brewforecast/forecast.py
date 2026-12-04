@@ -1,0 +1,168 @@
+"""Conservative daily demand forecasting with explicit history quality."""
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import json
+import math
+import os
+from statistics import mean
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter
+
+from brewforecast.db import connection
+from brewforecast.inventory import inventory_snapshot
+from brewforecast.loyverse import LoyverseError
+from brewforecast.sync import timestamp
+
+WINDOWS = (7, 30, 90)
+MIN_DAYS = 14
+
+
+def estimate(values, method):
+    if method == "weighted":
+        return sum(weight * mean(values[-window:]) for window, weight in zip(WINDOWS, (.5, .35, .15)))
+    return mean(values[-int(method):])
+
+
+def select_model(values):
+    if len(values) < MIN_DAYS:
+        return None
+    methods = ("30", "7", "90", "weighted")
+    # Rolling one-observation-ahead validation, never train on the target.
+    errors = {}
+    for method in methods:
+        errors[method] = mean(abs(estimate(values[:i], method) - values[i])
+                              for i in range(max(7, len(values) - 28), len(values)))
+    method = min(methods, key=errors.get)
+    return {"method": method, "daily_ml": estimate(values, method),
+            "backtest_mae_ml": errors[method], "observed_days": len(values),
+            "averages_ml": {str(w): mean(values[-w:]) for w in WINDOWS}}
+
+
+def project(stock, daily, lead, safety, today):
+    if stock is None:
+        return {"status": "missing_count"}
+    if daily <= 0:
+        return {"status": "no_observed_demand"}
+    days = max(0, stock) / daily
+    until_brew = days - lead - safety
+    return {"status": "brew_now" if until_brew <= 0 else "scheduled",
+            "days_remaining": round(days, 2),
+            "stockout_date": (today + timedelta(days=min(36500, math.floor(days)))).isoformat(),
+            "brew_date": (today + timedelta(days=max(0, min(36500, math.floor(until_brew))))).isoformat(),
+            "reorder_ml": math.ceil(daily * (lead + safety))}
+
+
+def daily_sales(db, tz, today):
+    mappings = {r["variant_id"]: dict(r) for r in db.execute("SELECT * FROM product_mappings")}
+    sales = defaultdict(lambda: defaultdict(int))
+    first = None
+    for row in db.execute("SELECT payload FROM pos_records WHERE resource='receipts'"):
+        receipt = json.loads(row[0])
+        if receipt.get("cancelled_at") or receipt.get("receipt_type") != "SALE":
+            continue
+        try:
+            day = datetime.fromisoformat(timestamp(receipt.get("receipt_date") or receipt.get("created_at"))).astimezone(tz).date()
+        except LoyverseError:
+            continue
+        if day >= today:
+            continue
+        first = day if first is None else min(first, day)
+        for line in receipt.get("line_items", []):
+            mapping = mappings.get(line.get("variant_id"))
+            if not mapping or mapping["channel"] == "ignored":
+                continue
+            try:
+                quantity = Decimal(str(line.get("quantity")))
+                if not quantity.is_finite() or not 0 < quantity <= 1000000:
+                    continue
+                volume = int((quantity * mapping["serving_ml"]).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            except (InvalidOperation, ValueError):
+                continue
+            sales[(mapping["beer_id"], mapping["channel"])][day] += volume
+    return sales, first
+
+
+def eligible_days(db, beer_id, stock_type, sales, start, today, tz):
+    # Only explicit zero-count periods are known unavailable. Do not invent
+    # historical stock levels. A positive physical count ends a zero period;
+    # packaging also ends it. Unknown history remains flagged as such.
+    changes = defaultdict(list)
+    for row in db.execute("""SELECT occurred_at,kind,volume_ml FROM stock_events
+        WHERE beer_id=? AND stock_type=? AND kind IN ('count','packaged')
+        ORDER BY occurred_at,id""", (beer_id, stock_type)):
+        day = datetime.fromisoformat(row["occurred_at"]).astimezone(tz).date()
+        changes[day].append((row["kind"], row["volume_ml"]))
+    unavailable = False
+    values = []
+    excluded = 0
+    for day in sorted(d for d in changes if d < start):
+        for kind, volume in changes[day]:
+            unavailable = kind == "count" and volume == 0
+    for offset in range((today - start).days):
+        day = start + timedelta(days=offset)
+        transitions = changes.get(day, [])
+        partial = unavailable or any(kind == "count" and volume == 0 for kind, volume in transitions)
+        for kind, volume in transitions:
+            unavailable = kind == "count" and volume == 0
+        if partial:
+            excluded += 1
+        else:
+            values.append(sales.get(day, 0))
+    return values, excluded
+
+
+def forecasts(db, *, now=None, tz=None):
+    now = now or datetime.now(timezone.utc)
+    tz = tz or ZoneInfo(os.environ.get("TZ", "America/Costa_Rica"))
+    today = now.astimezone(tz).date()
+    snapshot = inventory_snapshot(db)
+    sales, first = daily_sales(db, tz, today)
+    beers = {r["id"]: dict(r) for r in db.execute("SELECT * FROM beers WHERE active=1")}
+    result = []
+    watermark = snapshot["receipt_watermark"]
+    try:
+        stale = not watermark or now - datetime.fromisoformat(timestamp(watermark)) > timedelta(hours=24)
+    except LoyverseError:
+        stale = True
+    for state in snapshot["stocks"]:
+        beer = beers.get(state["beer_id"])
+        if not beer:
+            continue
+        stock_type = state["stock_type"]
+        channels = ("can",) if stock_type == "can" else ("draft", "distribution")
+        combined = defaultdict(float)
+        for channel in channels:
+            factor = 10000 / (10000 - beer["loss_bps"]) if channel == "draft" else 1
+            for day, volume in sales[(beer["id"], channel)].items():
+                combined[day] += volume * factor
+        # Avoid counting pre-introduction zeros as demand.
+        start = max(first or today, min(combined, default=today), today - timedelta(days=90))
+        values, excluded = eligible_days(db, beer["id"], stock_type, combined, start, today, tz)
+        model = select_model(values)
+        row = {"beer_id": beer["id"], "name": beer["name"], "stock_type": stock_type,
+               "stock_ml": state["volume_ml"], "keg_ml": beer["keg_ml"],
+               "excluded_stockout_days": excluded, "history_quality": "partial",
+               "forecast": model, "status": "insufficient_history"}
+        if model:
+            row.update(project(state["volume_ml"], model["daily_ml"], beer["lead_days"], beer["safety_days"], today))
+        if stale or snapshot["unmapped_variants"] or snapshot["invalid_receipt_count"]:
+            row["provisional"] = True
+        else:
+            row["provisional"] = False
+        result.append(row)
+    return {"as_of": today.isoformat(), "stale_sales": stale, "unmapped_variants": snapshot["unmapped_variants"],
+            "invalid_receipt_count": snapshot["invalid_receipt_count"], "forecasts": result}
+
+
+def forecast_router(database):
+    router = APIRouter(prefix="/api")
+
+    @router.get("/forecasts")
+    def get_forecasts():
+        with connection(database) as db:
+            db.execute("BEGIN")
+            return forecasts(db)
+
+    return router
