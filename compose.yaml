@@ -5,7 +5,7 @@ services:
       # Local builds read the commit and GitHub repo from .git, so the UI shows "dev <commit>"
       additional_contexts:
         git: ./.git
-    image: ${IMAGE:-app:local}
+    image: ${IMAGE:-brewforecast:local}
     env_file:
       - path: .env
         required: false
