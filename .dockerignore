@@ -2,3 +2,5 @@
 !scripts/
 !src/
 !server.mjs
+!brewforecast/
+!requirements.txt
