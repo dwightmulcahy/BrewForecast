@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 @contextmanager
@@ -39,6 +39,16 @@ def initialize(path):
                 )
             """)
             db.execute("PRAGMA user_version = 1")
+        if version < 2:
+            db.execute("""CREATE TABLE pos_records (
+                resource TEXT NOT NULL, record_id TEXT NOT NULL,
+                updated_at TEXT NOT NULL, payload TEXT NOT NULL,
+                PRIMARY KEY(resource, record_id)
+            )""")
+            db.execute("""CREATE TABLE sync_state (
+                resource TEXT PRIMARY KEY, watermark TEXT NOT NULL
+            )""")
+            db.execute("PRAGMA user_version = 2")
 
 
 def ready(path):
