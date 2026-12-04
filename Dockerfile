@@ -15,18 +15,18 @@ RUN --mount=type=bind,from=git,target=/git \
     node scripts/build.mjs web
 
 FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
-ENV NODE_ENV=production PORT=8080
+ENV PORT=8080 BREWFORECAST_DB=/data/brewforecast.sqlite3 BREWFORECAST_PUBLIC=/app/public BREWFORECAST_REQUIRE_AUTH=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
-# Files owned by root, process runs as non-root: app cannot modify itself
 COPY --from=build /app/dist/web ./public
-COPY server.mjs ./
-# Static runtime needs node, not npm/corepack or their vulnerable bundled packages.
-# Keep package managers in the build stage only.
-# Pull Alpine security fixes released after the pinned digest (Trivy gate).
-RUN apk upgrade --no-cache \
- && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
+COPY requirements.txt ./
+RUN apk upgrade --no-cache && apk add --no-cache python3 py3-pip \
+ && python3 -m venv /opt/venv \
+ && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt \
+ && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+ && mkdir -p /data && chown node:node /data
+COPY brewforecast ./brewforecast
 USER node
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
   CMD wget -qO- http://127.0.0.1:8080/health || exit 1
-CMD ["node", "server.mjs"]
+CMD ["/opt/venv/bin/python", "-m", "uvicorn", "brewforecast.api:app", "--host", "0.0.0.0", "--port", "8080"]
