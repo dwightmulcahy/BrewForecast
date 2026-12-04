@@ -43,7 +43,7 @@ Use integer milliliters as the inventory unit, configurable keg capacity (defaul
 
 ## Security and release
 
-Never commit POS credentials or real receipt data. The application will perform read-only requests to Loyverse. Preserve the template's pinned actions, container scan, build metadata and release workflow. Require green CI before squash-merging PRs and enforce at least 90% coverage for new backend application code once introduced.
+Never commit POS credentials or real receipt data. The application will perform read-only requests to Loyverse. Preserve the template's pinned actions, container scan, build metadata and release workflow. Require green CI before squash-merging PRs and enforce at least 91% line coverage and 91% branch coverage independently across production backend code.
 
 The template defaults to GHCR; configure Docker Hub variables and credentials separately before a Docker Hub release. No release has been published yet.
 
@@ -88,3 +88,14 @@ Use a private deployment with test/authorized data; never paste credentials into
 ## Operational logging
 
 Set BREWFORECAST_LOG_LEVEL to DEBUG, INFO (default), WARNING, ERROR or CRITICAL. LOG_LEVEL remains a fallback. The app and worker emit one JSON object per line to stdout with UTC timestamp, severity and stable event name. HTTP logs use route templates, status and elapsed milliseconds; successful health/static requests are DEBUG to avoid routine noise. Inventory and production logs record committed changes using internal numeric identifiers and volume, not operator notes or names. Sync logs report resource, count, outcome and duration; SMTP logs report delivery/suppression/failure without addresses or message contents. Exception types are logged instead of exception messages and tracebacks. Raw Uvicorn access logs and verbose HTTP client logs are disabled to prevent URL/query or secret leakage. Docker Compose already rotates logs at 10 MB with three files per service. Inspect using docker compose -f compose.qnap.yaml logs --tail=100 app worker. Logs are operational diagnostics, not a substitute for the persistent inventory ledger and mapping audit.
+
+## Backend coverage gate
+
+Run the full suite and measure both lines and branches:
+
+```sh
+python -m pytest -q --cov=brewforecast --cov-branch --cov-report=term-missing --cov-report=json:coverage.json --cov-fail-under=91
+python scripts/check_coverage.py coverage.json
+```
+
+CI independently requires at least 91% line coverage and 91% branch coverage; a high line score cannot compensate for inadequate branch coverage. The JSON report is retained as a CI artifact. Frontend coverage is a separate measurement and is not represented by these backend numbers.
