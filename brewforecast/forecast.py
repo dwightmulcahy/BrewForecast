@@ -93,6 +93,63 @@ def project_with_receipts(stock, daily, lead, safety, today, receipts):
     return result
 
 
+def project_daily(stock, profile, lead, safety, today, receipts=()):
+    """Project a repeating seven-day demand profile starting on today's date.
+
+    Receipts are conditional, available at start of day; stop at first depletion.
+    Skip whole weeks between receipts for bounded runtime even at very low demand.
+    """
+    daily = mean(profile)
+    baseline = project(stock, daily, lead, safety, today)
+    if stock is None or daily <= 0:
+        return baseline
+    arrivals = defaultdict(float)
+    for receipt in receipts:
+        offset = (date.fromisoformat(receipt["ready_date"]) - today).days
+        if 0 <= offset <= 36500:
+            arrivals[offset] += receipt["volume_ml"]
+    balance = max(0, stock)
+    day = 0
+    weekly = sum(profile)
+    pending = iter(sorted(arrivals))
+    next_arrival = next(pending, None)
+    if balance > 0:
+        while day < 36500:
+            if day == next_arrival:
+                balance += arrivals[day]
+                next_arrival = next(pending, None)
+            # Skip only full weeks that leave positive inventory, and never
+            # jump over the next scheduled receipt.
+            horizon = min(36500, next_arrival if next_arrival is not None else 36500)
+            weeks = min((horizon - day) // 7, max(0, math.ceil(balance / weekly) - 1))
+            if weeks:
+                balance -= weeks * weekly
+                day += weeks * 7
+                continue
+            demand = profile[day % 7]
+            if demand > 0 and balance <= demand:
+                day += balance / demand
+                break
+            balance -= demand
+            day += 1
+    until_brew = day - lead - safety
+    # Lead-time demand uses the real calendar profile, not its daily mean.
+    window = lead + safety
+    reorder = window // 7 * weekly + sum(profile[:window % 7])
+    result = {
+        "status": "brew_now" if until_brew <= 0 else "scheduled",
+        "days_remaining": round(day, 2),
+        "stockout_date": (today + timedelta(days=math.floor(day))).isoformat(),
+        "brew_date": (today + timedelta(days=max(0, math.floor(until_brew)))).isoformat(),
+        "reorder_ml": math.ceil(reorder),
+        "projection_method": "weekday",
+        "projection_capped": day >= 36500,
+    }
+    if receipts:
+        result["assumes_scheduled_receipts"] = True
+    return result
+
+
 def daily_sales(db, tz, today):
     mappings = {r["variant_id"]: dict(r) for r in db.execute("SELECT * FROM product_mappings")}
     sales = defaultdict(lambda: defaultdict(int))
@@ -188,7 +245,10 @@ def forecasts(db, *, now=None, tz=None):
                "excluded_stockout_days": excluded, "history_quality": "partial",
                "forecast": model, "status": "insufficient_history"}
         if model:
-            row.update(project(state["volume_ml"], model["daily_ml"], beer["lead_days"], beer["safety_days"], today))
+            if model["daily_profile_ml"] is not None:
+                row.update(project_daily(state["volume_ml"], model["daily_profile_ml"], beer["lead_days"], beer["safety_days"], today))
+            else:
+                row.update(project(state["volume_ml"], model["daily_ml"], beer["lead_days"], beer["safety_days"], today))
         if stale or snapshot["unmapped_variants"] or snapshot["invalid_receipt_count"]:
             row["provisional"] = True
         else:
@@ -199,8 +259,12 @@ def forecasts(db, *, now=None, tz=None):
                                       "volume_ml": r[stock_type + "_ml"], "status": r["status"]}
                                      for r in incoming if r[stock_type + "_ml"] > 0]
         if model:
-            row["with_scheduled_supply"] = project_with_receipts(state["volume_ml"], model["daily_ml"],
-                beer["lead_days"], beer["safety_days"], today, row["scheduled_receipts"])
+            if model["daily_profile_ml"] is not None:
+                row["with_scheduled_supply"] = project_daily(state["volume_ml"], model["daily_profile_ml"],
+                    beer["lead_days"], beer["safety_days"], today, row["scheduled_receipts"])
+            else:
+                row["with_scheduled_supply"] = project_with_receipts(state["volume_ml"], model["daily_ml"],
+                    beer["lead_days"], beer["safety_days"], today, row["scheduled_receipts"])
         result.append(row)
     return {"as_of": today.isoformat(), "stale_sales": stale, "unmapped_variants": snapshot["unmapped_variants"],
             "invalid_receipt_count": snapshot["invalid_receipt_count"], "forecasts": result}
