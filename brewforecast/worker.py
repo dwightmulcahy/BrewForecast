@@ -1,0 +1,64 @@
+"""Single-process periodic operations; no credentials in logs."""
+import fcntl
+import logging
+import os
+from pathlib import Path
+import signal
+from threading import Event
+import time
+
+from brewforecast.db import initialize
+from brewforecast.sync_cli import main as sync
+from brewforecast.notifications import main as notify
+
+LOG = logging.getLogger(__name__)
+
+
+def interval(env, key, default):
+    value = int(env.get(key, default))
+    if not 60 <= value <= 86400:
+        raise ValueError(f"{key} must be between 60 and 86400 seconds")
+    return value
+
+
+def run(stop, env=os.environ, clock=time.monotonic, sync_job=sync, email_job=notify):
+    jobs = []
+    if env.get("LOYVERSE_API_TOKEN"):
+        jobs.append(("POS sync", interval(env,"BREWFORECAST_SYNC_SECONDS",900), sync_job))
+    if env.get("BREWFORECAST_EMAIL_ENABLED") == "1":
+        jobs.append(("Email alerts", interval(env,"BREWFORECAST_EMAIL_SECONDS",3600), email_job))
+    due = [clock()] * len(jobs)
+    while not stop.is_set():
+        for i, (label, seconds, job) in enumerate(jobs):
+            if stop.is_set():
+                break
+            if clock() >= due[i]:
+                try:
+                    job()
+                    LOG.info("%s succeeded", label)
+                except Exception as error:
+                    LOG.error("%s failed (%s)", label, type(error).__name__)
+                due[i] = clock() + seconds
+        if not stop.is_set():
+            stop.wait(max(0.1, min(60, min(due, default=clock()+60)-clock())))
+
+
+def main():
+    logging.basicConfig(level=logging.INFO)
+    database = os.environ.get("BREWFORECAST_DB","data/brewforecast.sqlite3")
+    initialize(database)
+    lock_path = Path(database).with_suffix(".worker.lock")
+    with lock_path.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            LOG.error("Another periodic worker owns the database lock")
+            return
+        stop = Event()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *_: stop.set())
+        run(stop)
+
+
+if __name__ == "__main__":
+    main()

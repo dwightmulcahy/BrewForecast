@@ -28,3 +28,29 @@ services:
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
+
+  worker:
+    image: ${IMAGE:?set IMAGE in .env}
+    command: ["/opt/venv/bin/python", "-m", "brewforecast.worker"]
+    env_file:
+      - path: .env
+        required: false
+    depends_on:
+      app:
+        condition: service_healthy
+    volumes:
+      - ${QNAP_DATA_DIR:-/share/Data/config/brewforecast}:/data
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 100
+    mem_limit: 256m
+    restart: unless-stopped
+    healthcheck:
+      disable: true
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
