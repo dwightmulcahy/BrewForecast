@@ -43,3 +43,9 @@ Thumbs.db
 # Logs
 logs/
 *.log
+
+# Local inventory data
+/data/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
