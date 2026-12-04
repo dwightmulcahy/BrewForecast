@@ -25,8 +25,8 @@ def test_constraints_and_rollback(tmp_path):
     initialize(path)
     with pytest.raises(sqlite3.IntegrityError):
         with connection(path) as db:
-            db.execute("INSERT INTO beers VALUES (1,'IPA',19558,400,21,7)")
-            db.execute("INSERT INTO beers VALUES (2,'Bad',0,400,21,7)")
+            db.execute("INSERT INTO beers(id,name,keg_ml,loss_bps,lead_days,safety_days) VALUES (1,'IPA',19558,400,21,7)")
+            db.execute("INSERT INTO beers(id,name,keg_ml,loss_bps,lead_days,safety_days) VALUES (2,'Bad',0,400,21,7)")
     with connection(path) as db:
         assert db.execute("SELECT count(*) FROM beers").fetchone()[0] == 0
 
