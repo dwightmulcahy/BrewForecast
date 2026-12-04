@@ -101,6 +101,7 @@ async function forecasts() {
       ['Reorder level', f.reorder_ml == null ? null : liters(f.reorder_ml)], ['Backtest MAE', f.forecast ? liters(f.forecast.backtest_mae_ml) : null],
     ].flatMap(([k,v]) => [text('dt',k),text('dd',v)])),
     text('p', f.provisional ? 'Provisional: incomplete or stale data.' : 'Historical stock availability may be incomplete.'),
+    ...(f.with_scheduled_supply?.stockout_date ? [text('p','Conditional stockout with scheduled supply: '+f.with_scheduled_supply.stockout_date),text('p','Conditional brew date: '+f.with_scheduled_supply.brew_date)] : []),
     ...(f.scheduled_receipts??[]).map(r=>text('p','Planned receipt: '+r.ready_date+' · '+liters(r.volume_ml)))));
   return [text('h2','Demand forecasts'), text('p','As of ' + data.as_of), ...warnings.map(w => el('p',{className:'warning',textContent:w})),
     cards.length ? el('div',{className:'cards'},...cards) : text('p','Add beers and import sales to begin forecasting.')];
