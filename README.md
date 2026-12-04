@@ -21,11 +21,12 @@ Run the inherited checks with `python -m pip install -r requirements-dev.txt`, `
 
 ```bash
 cp .env.example .env
+# Set BREWFORECAST_PASSWORD in .env before startup.
 docker compose up -d --build
 curl http://localhost:8080/health
 ```
 
-QNAP deployments will use compose.qnap.yaml and a persistent /data mount. Do not use the scaffold for production inventory.
+QNAP deployments will use compose.qnap.yaml and a persistent /data mount. Do not use the scaffold for production inventory. The container requires HTTP Basic credentials at startup. Use HTTPS via a trusted reverse proxy; never expose Basic authentication over unencrypted public HTTP. Ensure the QNAP bind mount is writable by UID/GID 1000 (container node user).
 
 ## Implementation roadmap
 
