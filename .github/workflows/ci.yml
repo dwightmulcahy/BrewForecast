@@ -82,7 +82,15 @@ jobs:
         run: |
           ruff check . --select F
           pyflakes scripts tests
-      - run: python -m pytest -q --cov=brewforecast --cov-report=term-missing --cov-fail-under=90
+      - run: python -m pytest -q --cov=brewforecast --cov-branch --cov-report=term-missing --cov-report=json:coverage.json --cov-fail-under=91
+      - name: Enforce independent backend line and branch coverage
+        run: python scripts/check_coverage.py coverage.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: backend-coverage
+          path: coverage.json
+          retention-days: 14
 
   docker-smoke:
     name: Docker image + Chromium smoke
