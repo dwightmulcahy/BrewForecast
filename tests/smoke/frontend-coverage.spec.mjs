@@ -32,6 +32,8 @@ test('dashboard coverage across operational workflows', async ({page}) => {
     await route.fulfill({json:data});
   });
   const tab=async (name, heading)=>{await page.getByRole('button',{name,exact:true}).click();await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible();};
+  await page.route('**/changelog.json',route=>route.fulfill({json:{current:'1.2.0',repository:'dwightmulcahy/BrewForecast',releases:[{version:'1.2.0',date:'2026-12-04',sections:[{type:'breaking',title:'Changes',items:[{text:'Example <change> (#21)'}]}],internal:2},{version:'1.1.0',sections:[],internal:1}]}}));
+  await page.addInitScript(()=>localStorage.setItem('brewforecast.seenVersion','1.2.0'));
   await page.goto('/');
   await expect(page.getByText('Conditional stockout with scheduled supply: 2027-01-10')).toBeVisible();
   await tab('Beers','Beer configuration');
@@ -87,6 +89,9 @@ test('dashboard coverage across operational workflows', async ({page}) => {
   await expect(page.getByRole('heading',{name:'Production scheduling'})).toBeVisible();
   await page.getByRole('button',{name:/show build details/}).click();
   await expect(page.getByRole('dialog')).toBeVisible();
+  await page.context().grantPermissions(['clipboard-read','clipboard-write']);
+  await page.getByRole('button',{name:'Copy details'}).click();
+  await expect(page.getByText('Copied.',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('button',{name:/what's new/}).click();
   await expect(page.locator('#wn-dlg')).toBeVisible();
