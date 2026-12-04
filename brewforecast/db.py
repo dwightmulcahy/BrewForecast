@@ -1,0 +1,46 @@
+"""SQLite schema and transactional connection lifecycle."""
+from contextlib import contextmanager
+from pathlib import Path
+import sqlite3
+
+SCHEMA_VERSION = 1
+
+
+@contextmanager
+def connection(path):
+    db = sqlite3.connect(path, timeout=10)
+    db.row_factory = sqlite3.Row
+    try:
+        db.execute("PRAGMA foreign_keys = ON")
+        db.execute("PRAGMA busy_timeout = 10000")
+        with db:
+            yield db
+    finally:
+        db.close()
+
+
+def initialize(path):
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    with connection(path) as db:
+        db.execute("PRAGMA journal_mode = WAL")
+        db.execute("BEGIN IMMEDIATE")
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version > SCHEMA_VERSION:
+            raise RuntimeError("Database schema is newer than this application")
+        if version == 0:
+            db.execute("""
+                CREATE TABLE beers (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT NOT NULL UNIQUE,
+                    keg_ml INTEGER NOT NULL CHECK (keg_ml > 0),
+                    loss_bps INTEGER NOT NULL CHECK (loss_bps >= 0 AND loss_bps < 10000),
+                    lead_days INTEGER NOT NULL CHECK (lead_days >= 0),
+                    safety_days INTEGER NOT NULL CHECK (safety_days >= 0)
+                )
+            """)
+            db.execute("PRAGMA user_version = 1")
+
+
+def ready(path):
+    with connection(path) as db:
+        return db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
