@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 @contextmanager
@@ -102,6 +102,12 @@ def initialize(path):
                     db.execute("INSERT INTO equipment(name,kind,capacity_ml) VALUES (?,?,?)",
                                (f"{label} {number}", kind, 821448))
             db.execute("PRAGMA user_version = 5")
+        if version < 6:
+            db.execute("""CREATE TABLE notification_state (
+                fingerprint TEXT PRIMARY KEY,
+                sent_at TEXT NOT NULL
+            )""")
+            db.execute("PRAGMA user_version = 6")
 
 
 def ready(path):
