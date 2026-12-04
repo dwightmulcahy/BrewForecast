@@ -1,0 +1,139 @@
+"""Append-only physical inventory events and reproducible POS depletion."""
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import json
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field, AwareDatetime, model_validator
+
+from brewforecast.db import connection
+from brewforecast.sync import timestamp
+from brewforecast.loyverse import LoyverseError
+
+
+class StockEvent(BaseModel):
+    event_key: str = Field(min_length=1, max_length=100)
+    beer_id: int = Field(gt=0)
+    stock_type: Literal["draft", "can"]
+    occurred_at: AwareDatetime
+    kind: Literal["count", "packaged", "waste", "adjustment", "distribution"]
+    volume_ml: int = Field(ge=-100000000, le=100000000)
+    note: str = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_event(self):
+        if self.occurred_at > datetime.now(timezone.utc):
+            raise ValueError("Inventory events cannot be in the future")
+        if self.kind == "count" and self.volume_ml < 0:
+            raise ValueError("Count cannot be negative")
+        if self.kind == "packaged" and self.volume_ml <= 0:
+            raise ValueError("Packaging must add stock")
+        if self.kind in ("waste", "distribution") and self.volume_ml >= 0:
+            raise ValueError("Removal must reduce stock")
+        if self.kind == "adjustment" and not self.volume_ml:
+            raise ValueError("Adjustment cannot be zero")
+        return self
+
+
+def inventory_snapshot(db):
+    beers = [dict(r) for r in db.execute("SELECT * FROM beers ORDER BY name")]
+    mappings = {r["variant_id"]: dict(r) for r in db.execute("SELECT * FROM product_mappings")}
+    states = {}
+    for beer in beers:
+        for stock_type in ("draft", "can"):
+            args = (beer["id"], stock_type)
+            count = db.execute("""SELECT * FROM stock_events WHERE beer_id=? AND stock_type=?
+                AND kind='count' ORDER BY occurred_at DESC,id DESC LIMIT 1""", args).fetchone()
+            state = {"beer_id": beer["id"], "name": beer["name"], "stock_type": stock_type,
+                     "counted_at": count["occurred_at"] if count else None,
+                     "volume_ml": None, "pos_consumed_ml": 0, "manual_delta_ml": 0,
+                     "keg_ml": beer["keg_ml"]}
+            if count:
+                state["volume_ml"] = count["volume_ml"]
+                state["manual_delta_ml"] = db.execute("""SELECT COALESCE(SUM(volume_ml),0)
+                    FROM stock_events WHERE beer_id=? AND stock_type=? AND kind!='count'
+                    AND (occurred_at>? OR (occurred_at=? AND id>?))""",
+                    (*args, count["occurred_at"], count["occurred_at"], count["id"])).fetchone()[0]
+            states[args] = state
+    unmapped = set()
+    invalid = 0
+    for row in db.execute("SELECT payload FROM pos_records WHERE resource='receipts'"):
+        receipt = json.loads(row[0])
+        if receipt.get("cancelled_at"):
+            continue
+        # A financial refund does not imply returned, sellable beer.
+        if receipt.get("receipt_type") == "REFUND":
+            continue
+        if receipt.get("receipt_type") != "SALE":
+            invalid += 1
+            continue
+        try:
+            sold_at = timestamp(receipt.get("receipt_date") or receipt.get("created_at"))
+        except LoyverseError:
+            invalid += 1
+            continue
+        for line in receipt.get("line_items", []):
+            identity = line.get("variant_id")
+            mapping = mappings.get(identity)
+            if mapping is None:
+                unmapped.add(str(identity or "(missing variant)"))
+                continue
+            if mapping["channel"] == "ignored":
+                continue
+            stock_type = "can" if mapping["channel"] == "can" else "draft"
+            state = states[(mapping["beer_id"], stock_type)]
+            if not state["counted_at"] or sold_at <= state["counted_at"]:
+                continue
+            try:
+                quantity = Decimal(str(line.get("quantity")))
+                if not quantity.is_finite() or quantity <= 0 or quantity > 1000000:
+                    raise ValueError("Invalid quantity")
+                used = int((quantity * mapping["serving_ml"]).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            except (InvalidOperation, ValueError):
+                invalid += 1
+                continue
+            state["pos_consumed_ml"] += used
+    for state in states.values():
+        if state["volume_ml"] is not None:
+            state["volume_ml"] += state["manual_delta_ml"] - state["pos_consumed_ml"]
+        state["negative_stock"] = state["volume_ml"] is not None and state["volume_ml"] < 0
+    watermark = db.execute("SELECT watermark FROM sync_state WHERE resource='receipts'").fetchone()
+    return {"stocks": list(states.values()), "unmapped_variants": sorted(unmapped),
+            "invalid_receipt_count": invalid, "receipt_watermark": watermark[0] if watermark else None}
+
+
+def inventory_router(database):
+    router = APIRouter(prefix="/api/inventory")
+
+    @router.get("")
+    def inventory():
+        with connection(database) as db:
+            db.execute("BEGIN")
+            return inventory_snapshot(db)
+
+    @router.get("/events")
+    def events():
+        with connection(database) as db:
+            return [dict(r) for r in db.execute("SELECT * FROM stock_events ORDER BY occurred_at DESC,id DESC LIMIT 500")]
+
+    @router.post("/events", status_code=201)
+    def add_event(event: StockEvent):
+        values = event.model_dump()
+        values["occurred_at"] = timestamp(event.occurred_at.isoformat())
+        with connection(database) as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("SELECT * FROM stock_events WHERE event_key=?", (event.event_key,)).fetchone()
+            if existing:
+                if all(existing[k] == v for k, v in values.items()):
+                    return dict(existing)
+                raise HTTPException(409, "Event key already used")
+            if not db.execute("SELECT id FROM beers WHERE id=?", (event.beer_id,)).fetchone():
+                raise HTTPException(404, "Beer not found")
+            cursor = db.execute("""INSERT INTO stock_events
+                (event_key,beer_id,stock_type,occurred_at,kind,volume_ml,note,recorded_at)
+                VALUES (:event_key,:beer_id,:stock_type,:occurred_at,:kind,:volume_ml,:note,:recorded_at)""",
+                {**values, "recorded_at": timestamp(datetime.now(timezone.utc).isoformat())})
+            return dict(db.execute("SELECT * FROM stock_events WHERE id=?", (cursor.lastrowid,)).fetchone())
+
+    return router

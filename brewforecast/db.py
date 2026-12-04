@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 @contextmanager
@@ -62,6 +62,21 @@ def initialize(path):
                     OR (channel != 'ignored' AND beer_id IS NOT NULL AND serving_ml > 0))
             )""")
             db.execute("PRAGMA user_version = 3")
+        if version < 4:
+            db.execute("""CREATE TABLE stock_events (
+                id INTEGER PRIMARY KEY,
+                event_key TEXT NOT NULL UNIQUE,
+                beer_id INTEGER NOT NULL REFERENCES beers(id),
+                stock_type TEXT NOT NULL CHECK(stock_type IN ('draft','can')),
+                occurred_at TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('count','packaged','waste','adjustment','distribution')),
+                volume_ml INTEGER NOT NULL,
+                note TEXT NOT NULL,
+                recorded_at TEXT NOT NULL,
+                CHECK(kind != 'count' OR volume_ml >= 0)
+            )""")
+            db.execute("CREATE INDEX stock_events_lookup ON stock_events(beer_id, stock_type, occurred_at, id)")
+            db.execute("PRAGMA user_version = 4")
 
 
 def ready(path):
