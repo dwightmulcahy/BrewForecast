@@ -82,7 +82,7 @@ jobs:
         run: |
           ruff check . --select F
           pyflakes scripts tests
-      - run: python -m pytest -q
+      - run: python -m pytest -q --cov=brewforecast --cov-report=term-missing --cov-fail-under=90
 
   docker-smoke:
     name: Docker image + Chromium smoke
