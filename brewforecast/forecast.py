@@ -1,6 +1,6 @@
 """Conservative daily demand forecasting with explicit history quality."""
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 import math
@@ -52,6 +52,30 @@ def project(stock, daily, lead, safety, today):
             "stockout_date": (today + timedelta(days=min(36500, math.floor(days)))).isoformat(),
             "brew_date": (today + timedelta(days=max(0, min(36500, math.floor(until_brew))))).isoformat(),
             "reorder_ml": math.ceil(daily * (lead + safety))}
+
+
+def project_with_receipts(stock, daily, lead, safety, today, receipts):
+    """Conditional projection; incoming beer cannot repair an earlier stockout."""
+    baseline = project(stock, daily, lead, safety, today)
+    if stock is None or daily <= 0:
+        return baseline
+    balance = max(0, stock)
+    cursor = today
+    for receipt in sorted(receipts, key=lambda r: r["ready_date"]):
+        arrival = date.fromisoformat(receipt["ready_date"])
+        # Overdue receipts are not assumed to have arrived.
+        if arrival < today:
+            continue
+        elapsed = (arrival - cursor).days
+        if balance <= daily * elapsed:
+            break
+        balance -= daily * elapsed
+        balance += receipt["volume_ml"]
+        cursor = arrival
+    remaining = (cursor - today).days + balance / daily
+    result = project(remaining * daily, daily, lead, safety, today)
+    result["assumes_scheduled_receipts"] = True
+    return result
 
 
 def daily_sales(db, tz, today):
@@ -156,6 +180,9 @@ def forecasts(db, *, now=None, tz=None):
         row["scheduled_receipts"] = [{"batch_id": r["id"], "ready_date": r["ready_date"],
                                       "volume_ml": r[stock_type + "_ml"], "status": r["status"]}
                                      for r in incoming if r[stock_type + "_ml"] > 0]
+        if model:
+            row["with_scheduled_supply"] = project_with_receipts(state["volume_ml"], model["daily_ml"],
+                beer["lead_days"], beer["safety_days"], today, row["scheduled_receipts"])
         result.append(row)
     return {"as_of": today.isoformat(), "stale_sales": stale, "unmapped_variants": snapshot["unmapped_variants"],
             "invalid_receipt_count": snapshot["invalid_receipt_count"], "forecasts": result}
