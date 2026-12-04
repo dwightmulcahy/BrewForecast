@@ -36,7 +36,7 @@ function table(headers, rows) {
 function field(label, name, type = 'text', value = '', options = []) {
   const input = type === 'select'
     ? el('select', {name}, ...options.map(([v, label]) => el('option', {value:String(v), textContent:label})))
-    : el('input', {name, type, required:true, step:type === 'number' ? '1' : undefined});
+    : el('input', {name, type, required:type !== 'checkbox', step:type === 'number' ? '1' : undefined});
   if (type === 'checkbox') input.checked = Boolean(value);
   else input.value = String(value ?? '');
   input.setAttribute('aria-label', label);
