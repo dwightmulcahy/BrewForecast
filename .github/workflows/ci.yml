@@ -109,9 +109,10 @@ jobs:
       - name: Start hardened container
         run: |
           docker run -d --name app -p ${PORT}:8080 \
-            --read-only --tmpfs /tmp \
+            --read-only --tmpfs /tmp --tmpfs /data:uid=1000,gid=1000,mode=0700 \
             --cap-drop ALL --security-opt no-new-privileges:true \
             --pids-limit 200 --memory 256m \
+            -e BREWFORECAST_USERNAME=ci -e BREWFORECAST_PASSWORD=ci-only-password \
             "$IMAGE"
       - name: Check /health
         run: |
@@ -142,6 +143,8 @@ jobs:
         run: npm run test:smoke
         env:
           BASE_URL: http://localhost:${{ env.PORT }}
+          BREWFORECAST_TEST_USERNAME: ci
+          BREWFORECAST_TEST_PASSWORD: ci-only-password
       - name: Scan image for fixable high and critical vulnerabilities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
