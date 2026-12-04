@@ -5,6 +5,10 @@ services:
     env_file:
       - path: .env
         required: false
+    environment:
+      BREWFORECAST_REQUIRE_AUTH: "1"
+      BREWFORECAST_USERNAME: ${BREWFORECAST_USERNAME:-admin}
+      BREWFORECAST_PASSWORD: ${BREWFORECAST_PASSWORD:-}
     ports:
       - "${HOST_PORT:-8080}:8080"
     volumes:
