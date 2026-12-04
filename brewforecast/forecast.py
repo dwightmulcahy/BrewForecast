@@ -25,7 +25,14 @@ def estimate(values, method):
     return mean(values[-int(method):])
 
 
-def select_model(values):
+def weekday_estimate(history, target):
+    """Use recent observations for the actual weekday; never compress missing days."""
+    recent = [(day, volume) for day, volume in history if target - timedelta(days=56) <= day < target]
+    matching = [volume for day, volume in recent if day.weekday() == target.weekday()]
+    return mean(matching) if len(matching) >= 3 else estimate([v for _, v in history], "30")
+
+
+def select_model(values, dates=None, today=None):
     if len(values) < MIN_DAYS:
         return None
     methods = ("30", "7", "90", "weighted")
@@ -34,8 +41,16 @@ def select_model(values):
     for method in methods:
         errors[method] = mean(abs(estimate(values[:i], method) - values[i])
                               for i in range(max(7, len(values) - 28), len(values)))
+    history = list(zip(dates, values)) if dates is not None else []
+    if len(history) >= 42 and today is not None:
+        # Compare candidates against exactly the same held-out observations.
+        errors["weekday"] = mean(abs(weekday_estimate(history[:i], history[i][0]) - values[i])
+                                 for i in range(max(7, len(values) - 28), len(values)))
+        methods += ("weekday",)
     method = min(methods, key=errors.get)
-    return {"method": method, "daily_ml": estimate(values, method),
+    profile = [weekday_estimate(history, today + timedelta(days=i)) for i in range(7)] if method == "weekday" else None
+    return {"method": method, "daily_ml": mean(profile) if profile is not None else estimate(values, method),
+            "daily_profile_ml": profile,
             "backtest_mae_ml": errors[method], "observed_days": len(values),
             "averages_ml": {str(w): mean(values[-w:]) for w in WINDOWS}}
 
@@ -108,7 +123,7 @@ def daily_sales(db, tz, today):
     return sales, first
 
 
-def eligible_days(db, beer_id, stock_type, sales, start, today, tz):
+def eligible_days(db, beer_id, stock_type, sales, start, today, tz, *, dates=None):
     # Only explicit zero-count periods are known unavailable. Do not invent
     # historical stock levels. A positive physical count ends a zero period;
     # packaging also ends it. Unknown history remains flagged as such.
@@ -134,6 +149,8 @@ def eligible_days(db, beer_id, stock_type, sales, start, today, tz):
             excluded += 1
         else:
             values.append(sales.get(day, 0))
+            if dates is not None:
+                dates.append(day)
     return values, excluded
 
 
@@ -163,8 +180,9 @@ def forecasts(db, *, now=None, tz=None):
                 combined[day] += volume * factor
         # Avoid counting pre-introduction zeros as demand.
         start = max(first or today, min(combined, default=today), today - timedelta(days=90))
-        values, excluded = eligible_days(db, beer["id"], stock_type, combined, start, today, tz)
-        model = select_model(values)
+        dates = []
+        values, excluded = eligible_days(db, beer["id"], stock_type, combined, start, today, tz, dates=dates)
+        model = select_model(values, dates, today)
         row = {"beer_id": beer["id"], "name": beer["name"], "stock_type": stock_type,
                "stock_ml": state["volume_ml"], "keg_ml": beer["keg_ml"],
                "excluded_stockout_days": excluded, "history_quality": "partial",
