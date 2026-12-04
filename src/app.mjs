@@ -100,7 +100,8 @@ async function forecasts() {
       ['Days remaining', f.days_remaining], ['Brew by', f.brew_date], ['Stockout', f.stockout_date],
       ['Reorder level', f.reorder_ml == null ? null : liters(f.reorder_ml)], ['Backtest MAE', f.forecast ? liters(f.forecast.backtest_mae_ml) : null],
     ].flatMap(([k,v]) => [text('dt',k),text('dd',v)])),
-    text('p', f.provisional ? 'Provisional: incomplete or stale data.' : 'Historical stock availability may be incomplete.')));
+    text('p', f.provisional ? 'Provisional: incomplete or stale data.' : 'Historical stock availability may be incomplete.'),
+    ...(f.scheduled_receipts??[]).map(r=>text('p','Planned receipt: '+r.ready_date+' · '+liters(r.volume_ml)))));
   return [text('h2','Demand forecasts'), text('p','As of ' + data.as_of), ...warnings.map(w => el('p',{className:'warning',textContent:w})),
     cards.length ? el('div',{className:'cards'},...cards) : text('p','Add beers and import sales to begin forecasting.')];
 }
@@ -156,7 +157,49 @@ async function mappings() {
     }),...(items.length ? [] : [text('p','No POS variants imported yet.')])];
 }
 
-const views = {Forecasts:forecasts,Inventory:inventory,Beers:beers,'POS mappings':mappings};
+async function production() {
+  const [equipment, batches, beers] = await Promise.all([api('production/equipment'),api('production/batches'),api('beers')]);
+  const choices = beers.filter(b=>b.active).map(b=>[b.id,b.name]);
+  const vessels = kind => equipment.filter(e=>e.kind===kind&&e.active).map(e=>[e.id,e.name]);
+  const dateAt = days => {
+    const d = new Date();
+    d.setDate(d.getDate()+days);
+    return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Costa_Rica',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
+  };
+  const makeKey = () => Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,'0')).join('');
+  const batchForm = b => {
+    let key = b.batch_key || makeKey();
+    return form(b.id?'Reschedule batch '+b.id:'Schedule a batch',[
+      field('Beer','beer_id','select',b.beer_id??choices[0]?.[0],choices),
+      field('Brew date','brew_date','date',b.brew_date??dateAt(1)),
+      field('Transfer date','transfer_date','date',b.transfer_date??dateAt(16)),
+      field('Ready date','ready_date','date',b.ready_date??dateAt(22)),
+      ...['brewhouse','fermenter','brite'].map(kind=>field(kind[0].toUpperCase()+kind.slice(1),kind+'_id','select',b[kind+'_id']??vessels(kind)[0]?.[0],vessels(kind))),
+      field('Expected draft (mL)','draft_ml','number',b.draft_ml??700000),
+      field('Expected cans (mL)','can_ml','number',b.can_ml??0),
+    ],'Save batch', f=>api('production/batches'+(b.id?'/'+b.id:''),b.id?'PUT':'POST',{
+      batch_key:key,beer_id:Number(f.beer_id.value),brew_date:f.brew_date.value,transfer_date:f.transfer_date.value,ready_date:f.ready_date.value,
+      brewhouse_id:Number(f.brewhouse_id.value),fermenter_id:Number(f.fermenter_id.value),brite_id:Number(f.brite_id.value),
+      draft_ml:Number(f.draft_ml.value),can_ml:Number(f.can_ml.value),
+    }));
+  };
+  const next = {planned:'brewing',brewing:'fermenting',fermenting:'conditioning'};
+  const nodes = batches.map(b=>{
+    const active = !['completed','cancelled'].includes(b.status);
+    const actions = [];
+    if (b.status==='planned') actions.push(batchForm(b));
+    if (next[b.status]) actions.push(form('Advance production',[],'Mark '+next[b.status],()=>api('production/batches/'+b.id+'/status','POST',{status:next[b.status]})));
+    if (b.status==='conditioning') actions.push(form('Record actual packaged yield',[field('Draft (mL)','draft_ml','number',b.draft_ml),field('Cans (mL)','can_ml','number',b.can_ml)],'Complete and add inventory',f=>api('production/batches/'+b.id+'/complete','POST',{draft_ml:Number(f.draft_ml.value),can_ml:Number(f.can_ml.value)})));
+    if(active) actions.push(form('Cancel batch',[],'Cancel batch',()=>{if(!confirm('Cancel this production batch?')) throw new Error('Cancellation aborted.'); return api('production/batches/'+b.id+'/status','POST',{status:'cancelled'});}));
+    return el('details',{className:'editor'},text('summary','Batch '+b.id+' · '+(beers.find(x=>x.id===b.beer_id)?.name??'Beer')+' · '+b.status+' · '+b.ready_date),...actions);
+  });
+  return [text('h2','Production scheduling'),text('p','Planned batches reserve equipment by date. Only completed packaging increases physical stock. Record opening stock counts before packaging.'),
+    table(['Batch','Beer','Brew','Transfer','Ready','Fermenter','Brite','Status'],batches.map(b=>[b.id,beers.find(x=>x.id===b.beer_id)?.name,b.brew_date,b.transfer_date,b.ready_date,equipment.find(e=>e.id===b.fermenter_id)?.name,equipment.find(e=>e.id===b.brite_id)?.name,b.status])),
+    ...(choices.length?[batchForm({})]:[text('p','Add an active beer first.')]),...nodes,text('h3','Equipment configuration'),
+    ...equipment.map(e=>el('details',{className:'editor'},text('summary',e.name+' · '+liters(e.capacity_ml)),form('Equipment settings',[field('Capacity (mL)','capacity_ml','number',e.capacity_ml),field('Active','active','checkbox',e.active)],'Save equipment',f=>api('production/equipment/'+e.id,'PUT',{capacity_ml:Number(f.capacity_ml.value),active:f.active.checked}))))];
+}
+
+const views = {Forecasts:forecasts,Inventory:inventory,Beers:beers,'POS mappings':mappings,Production:production};
 const nav = el('nav',{className:'tabs',ariaLabel:'Brewery operations'});
 for (const name of Object.keys(views)) nav.append(el('button',{type:'button',textContent:name,onclick:()=>render(name)}));
 nav.append(el('button',{type:'button',textContent:'Refresh',onclick:()=>render(current)}));

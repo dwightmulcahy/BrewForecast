@@ -14,6 +14,7 @@ from brewforecast.catalog import catalog_router
 from brewforecast.db import initialize, ready
 from brewforecast.inventory import inventory_router
 from brewforecast.forecast import forecast_router
+from brewforecast.production import production_router
 
 
 def create_app(database=None, *, public=None, credentials=None):
@@ -73,6 +74,7 @@ def create_app(database=None, *, public=None, credentials=None):
     app.include_router(catalog_router(database))
     app.include_router(inventory_router(database))
     app.include_router(forecast_router(database))
+    app.include_router(production_router(database))
 
     if public.is_dir():
         app.mount("/", StaticFiles(directory=public, html=True), name="web")

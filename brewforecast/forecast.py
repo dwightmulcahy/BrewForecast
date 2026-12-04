@@ -151,6 +151,11 @@ def forecasts(db, *, now=None, tz=None):
             row["provisional"] = True
         else:
             row["provisional"] = False
+        incoming = [dict(r) for r in db.execute("""SELECT id,ready_date,draft_ml,can_ml,status FROM batches
+            WHERE beer_id=? AND status NOT IN (\'completed\',\'cancelled\') ORDER BY ready_date,id""", (beer["id"],))]
+        row["scheduled_receipts"] = [{"batch_id": r["id"], "ready_date": r["ready_date"],
+                                      "volume_ml": r[stock_type + "_ml"], "status": r["status"]}
+                                     for r in incoming if r[stock_type + "_ml"] > 0]
         result.append(row)
     return {"as_of": today.isoformat(), "stale_sales": stale, "unmapped_variants": snapshot["unmapped_variants"],
             "invalid_receipt_count": snapshot["invalid_receipt_count"], "forecasts": result}

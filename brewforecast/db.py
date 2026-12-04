@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 @contextmanager
@@ -77,6 +77,31 @@ def initialize(path):
             )""")
             db.execute("CREATE INDEX stock_events_lookup ON stock_events(beer_id, stock_type, occurred_at, id)")
             db.execute("PRAGMA user_version = 4")
+        if version < 5:
+            db.execute("""CREATE TABLE equipment (
+                id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,
+                kind TEXT NOT NULL CHECK(kind IN ('brewhouse','fermenter','brite')),
+                capacity_ml INTEGER NOT NULL CHECK(capacity_ml > 0),
+                active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))
+            )""")
+            db.execute("""CREATE TABLE batches (
+                id INTEGER PRIMARY KEY, batch_key TEXT NOT NULL UNIQUE,
+                beer_id INTEGER NOT NULL REFERENCES beers(id),
+                brew_date TEXT NOT NULL, transfer_date TEXT NOT NULL,
+                ready_date TEXT NOT NULL,
+                brewhouse_id INTEGER NOT NULL REFERENCES equipment(id),
+                fermenter_id INTEGER NOT NULL REFERENCES equipment(id),
+                brite_id INTEGER NOT NULL REFERENCES equipment(id),
+                draft_ml INTEGER NOT NULL CHECK(draft_ml >= 0),
+                can_ml INTEGER NOT NULL CHECK(can_ml >= 0),
+                status TEXT NOT NULL CHECK(status IN ('planned','brewing','fermenting','conditioning','completed','cancelled')),
+                CHECK(draft_ml + can_ml > 0)
+            )""")
+            for kind, count, label in (('brewhouse',1,'Brewhouse'),('fermenter',5,'FV'),('brite',2,'Brite')):
+                for number in range(1, count + 1):
+                    db.execute("INSERT INTO equipment(name,kind,capacity_ml) VALUES (?,?,?)",
+                               (f"{label} {number}", kind, 821448))
+            db.execute("PRAGMA user_version = 5")
 
 
 def ready(path):
