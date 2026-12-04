@@ -14,7 +14,7 @@ EVENTS = {"app_start", "app_stop", "startup_failed", "http_request",
           "worker_start", "worker_stop", "worker_locked", "job_result",
           "sync_resource", "notification_result", "inventory_recorded",
           "batch_created", "batch_rescheduled", "batch_progress",
-          "batch_completed", "equipment_updated"}
+          "batch_completed", "equipment_updated", "backup_result"}
 LOG = logging.getLogger("brewforecast")
 
 
