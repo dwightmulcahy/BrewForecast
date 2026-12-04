@@ -14,6 +14,7 @@ from brewforecast.db import connection
 from brewforecast.inventory import inventory_snapshot
 from brewforecast.loyverse import LoyverseError
 from brewforecast.sync import timestamp
+from brewforecast.seasonal import seasonal_candidate, project_monthly
 
 WINDOWS = (7, 30, 90)
 MIN_DAYS = 14
@@ -32,7 +33,7 @@ def weekday_estimate(history, target):
     return mean(matching) if len(matching) >= 3 else estimate([v for _, v in history], "30")
 
 
-def select_model(values, dates=None, today=None):
+def select_model(values, dates=None, today=None, *, annual_history=()):
     if len(values) < MIN_DAYS:
         return None
     methods = ("30", "7", "90", "weighted")
@@ -47,10 +48,19 @@ def select_model(values, dates=None, today=None):
         errors["weekday"] = mean(abs(weekday_estimate(history[:i], history[i][0]) - values[i])
                                  for i in range(max(7, len(values) - 28), len(values)))
         methods += ("weekday",)
+    monthly = None
+    if annual_history and len(history) >= 42 and today is not None:
+        candidate = seasonal_candidate(annual_history, history[-28:], today)
+        if candidate is not None:
+            monthly, errors["annual_seasonal"] = candidate
+            methods += ("annual_seasonal",)
     method = min(methods, key=errors.get)
     profile = [weekday_estimate(history, today + timedelta(days=i)) for i in range(7)] if method == "weekday" else None
-    return {"method": method, "daily_ml": mean(profile) if profile is not None else estimate(values, method),
-            "daily_profile_ml": profile,
+    monthly = monthly if method == "annual_seasonal" else None
+    daily = (monthly[today.month - 1] if monthly is not None else
+             mean(profile) if profile is not None else estimate(values, method))
+    return {"method": method, "daily_ml": daily,
+            "daily_profile_ml": profile, "monthly_profile_ml": monthly,
             "backtest_mae_ml": errors[method], "observed_days": len(values),
             "averages_ml": {str(w): mean(values[-w:]) for w in WINDOWS}}
 
@@ -239,13 +249,21 @@ def forecasts(db, *, now=None, tz=None):
         start = max(first or today, min(combined, default=today), today - timedelta(days=90))
         dates = []
         values, excluded = eligible_days(db, beer["id"], stock_type, combined, start, today, tz, dates=dates)
-        model = select_model(values, dates, today)
+        annual_history = []
+        annual_start = max(first or today, min(combined, default=today), today - timedelta(days=1096))
+        if (today - annual_start).days >= 730:
+            annual_dates = []
+            annual_values, _ = eligible_days(db, beer["id"], stock_type, combined, annual_start, today, tz, dates=annual_dates)
+            annual_history = list(zip(annual_dates, annual_values))
+        model = select_model(values, dates, today, annual_history=annual_history)
         row = {"beer_id": beer["id"], "name": beer["name"], "stock_type": stock_type,
                "stock_ml": state["volume_ml"], "keg_ml": beer["keg_ml"],
                "excluded_stockout_days": excluded, "history_quality": "partial",
                "forecast": model, "status": "insufficient_history"}
         if model:
-            if model["daily_profile_ml"] is not None:
+            if model["monthly_profile_ml"] is not None:
+                row.update(project_monthly(state["volume_ml"], model["monthly_profile_ml"], beer["lead_days"], beer["safety_days"], today))
+            elif model["daily_profile_ml"] is not None:
                 row.update(project_daily(state["volume_ml"], model["daily_profile_ml"], beer["lead_days"], beer["safety_days"], today))
             else:
                 row.update(project(state["volume_ml"], model["daily_ml"], beer["lead_days"], beer["safety_days"], today))
@@ -259,7 +277,10 @@ def forecasts(db, *, now=None, tz=None):
                                       "volume_ml": r[stock_type + "_ml"], "status": r["status"]}
                                      for r in incoming if r[stock_type + "_ml"] > 0]
         if model:
-            if model["daily_profile_ml"] is not None:
+            if model["monthly_profile_ml"] is not None:
+                row["with_scheduled_supply"] = project_monthly(state["volume_ml"], model["monthly_profile_ml"],
+                    beer["lead_days"], beer["safety_days"], today, row["scheduled_receipts"])
+            elif model["daily_profile_ml"] is not None:
                 row["with_scheduled_supply"] = project_daily(state["volume_ml"], model["daily_profile_ml"],
                     beer["lead_days"], beer["safety_days"], today, row["scheduled_receipts"])
             else:
