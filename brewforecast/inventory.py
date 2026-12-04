@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, AwareDatetime, model_validator
 
 from brewforecast.db import connection
+from brewforecast.logging_config import event as log_event
 from brewforecast.sync import timestamp
 from brewforecast.loyverse import LoyverseError
 
@@ -134,6 +135,9 @@ def inventory_router(database):
                 (event_key,beer_id,stock_type,occurred_at,kind,volume_ml,note,recorded_at)
                 VALUES (:event_key,:beer_id,:stock_type,:occurred_at,:kind,:volume_ml,:note,:recorded_at)""",
                 {**values, "recorded_at": timestamp(datetime.now(timezone.utc).isoformat())})
-            return dict(db.execute("SELECT * FROM stock_events WHERE id=?", (cursor.lastrowid,)).fetchone())
+            result = dict(db.execute("SELECT * FROM stock_events WHERE id=?", (cursor.lastrowid,)).fetchone())
+        log_event("inventory_recorded", event_id=result["id"], beer_id=result["beer_id"],
+                  stock_type=result["stock_type"], kind=result["kind"], volume_ml=result["volume_ml"])
+        return result
 
     return router
