@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from brewforecast.api import create_app
-from brewforecast.logging_config import configure_logging, event, JsonFormatter, LOG
+from brewforecast.logging_config import configure_logging, event, LOG
 from brewforecast import sync_cli, notifications
 
 
