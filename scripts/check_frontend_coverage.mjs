@@ -22,7 +22,32 @@ export function measure(source, ranges) {
   return {total, executed, percent:total ? 100 * executed / total : 0};
 }
 
+// Current Chromium coverage uses CDP source/functions, with nested zero-count
+// ranges overriding their executed parents. Normalize each visit independently.
+export function normalize(record) {
+  if (typeof record.source !== 'string' || !Array.isArray(record.functions)) {
+    if (typeof record.text !== 'string' || !Array.isArray(record.ranges)) throw new Error('Unsupported browser coverage format');
+    return record;
+  }
+  const covered = new Uint8Array(record.source.length);
+  const ranges = record.functions.flatMap(f => f.ranges).sort((a,b) =>
+    (b.endOffset-b.startOffset)-(a.endOffset-a.startOffset) || b.count-a.count);
+  for (const {startOffset:start,endOffset:end,count} of ranges) {
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || end > covered.length || !Number.isFinite(count) || count < 0) throw new Error('Invalid CDP range');
+    covered.fill(count > 0 ? 1 : 0,start,end);
+  }
+  const executed = [];
+  for (let i=0;i<covered.length;) {
+    if (!covered[i]) { i++; continue; }
+    const start=i++;
+    while (i<covered.length && covered[i]) i++;
+    executed.push({start,end:i});
+  }
+  return {...record,text:record.source,ranges:executed};
+}
+
 export function report(sources, records) {
+  records = records.map(normalize);
   return Object.entries(sources).map(([name, source]) => {
     const matches = records.filter(r => basename(new URL(r.url).pathname) === name);
     if (matches.some(r => r.text !== source)) throw new Error('Browser source mismatch: ' + name);
