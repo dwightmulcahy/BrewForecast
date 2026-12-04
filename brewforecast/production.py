@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, model_validator
 
 from brewforecast.db import connection
+from brewforecast.logging_config import event as log_event
 from brewforecast.sync import timestamp
 
 
@@ -91,7 +92,9 @@ def production_router(database):
                     raise HTTPException(409, "Equipment reserved by an active batch")
             db.execute("UPDATE equipment SET capacity_ml=?,active=? WHERE id=?",
                        (config.capacity_ml, config.active, ident))
-            return dict(db.execute("SELECT * FROM equipment WHERE id=?", (ident,)).fetchone())
+            result = dict(db.execute("SELECT * FROM equipment WHERE id=?", (ident,)).fetchone())
+        log_event("equipment_updated", equipment_id=ident)
+        return result
 
     @router.get("/batches")
     def batches():
@@ -112,7 +115,9 @@ def production_router(database):
             cursor = db.execute("""INSERT INTO batches
                 (batch_key,beer_id,brew_date,transfer_date,ready_date,brewhouse_id,fermenter_id,brite_id,draft_ml,can_ml,status)
                 VALUES (:batch_key,:beer_id,:brew_date,:transfer_date,:ready_date,:brewhouse_id,:fermenter_id,:brite_id,:draft_ml,:can_ml,'planned')""", values)
-            return dict(db.execute("SELECT * FROM batches WHERE id=?", (cursor.lastrowid,)).fetchone())
+            result = dict(db.execute("SELECT * FROM batches WHERE id=?", (cursor.lastrowid,)).fetchone())
+        log_event("batch_created", batch_id=result["id"], beer_id=result["beer_id"])
+        return result
 
     @router.put("/batches/{ident}")
     def reschedule(ident: int, batch: Batch):
@@ -129,7 +134,9 @@ def production_router(database):
                 transfer_date=:transfer_date,ready_date=:ready_date,brewhouse_id=:brewhouse_id,
                 fermenter_id=:fermenter_id,brite_id=:brite_id,draft_ml=:draft_ml,can_ml=:can_ml
                 WHERE id=:id""", {**values,"id":ident})
-            return dict(db.execute("SELECT * FROM batches WHERE id=?", (ident,)).fetchone())
+            result = dict(db.execute("SELECT * FROM batches WHERE id=?", (ident,)).fetchone())
+        log_event("batch_rescheduled", batch_id=ident, batch_status=result["status"])
+        return result
 
     @router.post("/batches/{ident}/status")
     def progress(ident: int, update: Progress):
@@ -146,7 +153,9 @@ def production_router(database):
             ):
                 raise HTTPException(409, "Invalid batch status transition")
             db.execute("UPDATE batches SET status=? WHERE id=?", (update.status,ident))
-            return dict(db.execute("SELECT * FROM batches WHERE id=?", (ident,)).fetchone())
+            result = dict(db.execute("SELECT * FROM batches WHERE id=?", (ident,)).fetchone())
+        log_event("batch_progress", batch_id=ident, batch_status=result["status"])
+        return result
 
     @router.post("/batches/{ident}/complete")
     def complete(ident: int, actual: Packaging):
@@ -174,6 +183,8 @@ def production_router(database):
                         (f"production:{ident}:{stock}",batch["beer_id"],stock,at,volume,f"Batch {ident} packaged",at))
             db.execute("UPDATE batches SET status='completed',draft_ml=?,can_ml=? WHERE id=?",
                        (actual.draft_ml,actual.can_ml,ident))
-            return dict(db.execute("SELECT * FROM batches WHERE id=?", (ident,)).fetchone())
+            result = dict(db.execute("SELECT * FROM batches WHERE id=?", (ident,)).fetchone())
+        log_event("batch_completed", batch_id=ident, batch_status=result["status"], draft_ml=result["draft_ml"], can_ml=result["can_ml"])
+        return result
 
     return router

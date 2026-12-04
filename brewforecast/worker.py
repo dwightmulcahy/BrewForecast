@@ -11,7 +11,7 @@ from brewforecast.db import initialize
 from brewforecast.sync_cli import main as sync
 from brewforecast.notifications import main as notify
 
-LOG = logging.getLogger(__name__)
+from brewforecast.logging_config import configure_logging, event
 
 
 def interval(env, key, default):
@@ -33,18 +33,19 @@ def run(stop, env=os.environ, clock=time.monotonic, sync_job=sync, email_job=not
             if stop.is_set():
                 break
             if clock() >= due[i]:
+                started = clock()
                 try:
                     job()
-                    LOG.info("%s succeeded", label)
+                    event("job_result", job=label, outcome="success", duration_ms=round((clock()-started)*1000,2))
                 except Exception as error:
-                    LOG.error("%s failed (%s)", label, type(error).__name__)
+                    event("job_result", logging.ERROR, job=label, outcome="failed", error_type=type(error).__name__, duration_ms=round((clock()-started)*1000,2))
                 due[i] = clock() + seconds
         if not stop.is_set():
             stop.wait(max(0.1, min(60, min(due, default=clock()+60)-clock())))
 
 
 def main():
-    logging.basicConfig(level=logging.INFO)
+    configure_logging()
     database = os.environ.get("BREWFORECAST_DB","data/brewforecast.sqlite3")
     initialize(database)
     lock_path = Path(database).with_suffix(".worker.lock")
@@ -52,12 +53,16 @@ def main():
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            LOG.error("Another periodic worker owns the database lock")
+            event("worker_locked", logging.WARNING)
             return
         stop = Event()
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: stop.set())
-        run(stop)
+        event("worker_start")
+        try:
+            run(stop)
+        finally:
+            event("worker_stop")
 
 
 if __name__ == "__main__":

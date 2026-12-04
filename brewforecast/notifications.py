@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 from email.message import EmailMessage
 import hashlib
 import os
+import logging
+from brewforecast.logging_config import configure_logging, event
 import smtplib
 import ssl
 from zoneinfo import ZoneInfo
@@ -78,8 +80,17 @@ def main():
     if os.environ.get("BREWFORECAST_EMAIL_ENABLED") != "1":
         return
     database = os.environ.get("BREWFORECAST_DB", "data/brewforecast.sqlite3")
-    deliver(database, lambda lines: smtp_sender(lines, os.environ))
+    try:
+        sent = deliver(database, lambda lines: smtp_sender(lines, os.environ))
+    except Exception as error:
+        event("notification_result", logging.ERROR, outcome="failed", error_type=type(error).__name__)
+        raise
+    event("notification_result", outcome="sent" if sent else "suppressed")
 
 
 if __name__ == "__main__":
-    main()
+    configure_logging()
+    try:
+        main()
+    except Exception:
+        raise SystemExit(1) from None

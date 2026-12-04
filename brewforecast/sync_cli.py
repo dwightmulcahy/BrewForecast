@@ -1,5 +1,8 @@
 """Run a read-only sync explicitly; scheduling is a separate integration."""
 import os
+import logging
+import time
+from brewforecast.logging_config import configure_logging, event
 
 from brewforecast.db import initialize
 from brewforecast.loyverse import LoyverseClient
@@ -12,8 +15,20 @@ def main():
     with LoyverseClient(token) as client:
         initialize(database)
         for resource in ("stores", "categories", "items", "receipts"):
-            print(f"{resource}: {synchronize(database, client, resource)} records processed")
+            started = time.monotonic()
+            try:
+                count = synchronize(database, client, resource)
+            except Exception as error:
+                event("sync_resource", logging.ERROR, resource=resource, outcome="failed",
+                      error_type=type(error).__name__, duration_ms=round((time.monotonic()-started)*1000,2))
+                raise
+            event("sync_resource", resource=resource, records=count, outcome="success",
+                  duration_ms=round((time.monotonic()-started)*1000,2))
 
 
 if __name__ == "__main__":
-    main()
+    configure_logging()
+    try:
+        main()
+    except Exception:
+        raise SystemExit(1) from None
