@@ -99,3 +99,7 @@ python scripts/check_coverage.py coverage.json
 ```
 
 CI independently requires at least 91% line coverage and 91% branch coverage; a high line score cannot compensate for inadequate branch coverage. The JSON report is retained as a CI artifact. Frontend coverage is a separate measurement and is not represented by these backend numbers.
+
+### Automatic backups
+
+The worker checks for a verified daily UTC snapshot on startup and every 86400 seconds by default. Configure BREWFORECAST_BACKUP_ENABLED, BREWFORECAST_BACKUP_SECONDS, BREWFORECAST_BACKUP_RETENTION_DAYS and optional BREWFORECAST_BACKUP_DIR. Retention is applied only after today's snapshot verifies, only to auto-brewforecast-YYYY-MM-DD.db regular files, and never to manual snapshots. A corrupt same-day snapshot is reported as a failure and must be moved aside by the operator before retry. Local snapshots do not replace off-device backups; copy them to independent protected storage. A shorter interval can retry failures sooner without creating multiple snapshots per UTC day.
