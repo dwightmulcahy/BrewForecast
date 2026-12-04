@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 @contextmanager
@@ -49,6 +49,19 @@ def initialize(path):
                 resource TEXT PRIMARY KEY, watermark TEXT NOT NULL
             )""")
             db.execute("PRAGMA user_version = 2")
+        if version < 3:
+            db.execute("ALTER TABLE beers ADD COLUMN style TEXT NOT NULL DEFAULT ''")
+            db.execute("ALTER TABLE beers ADD COLUMN batch_yield_ml INTEGER NOT NULL DEFAULT 0 CHECK(batch_yield_ml >= 0)")
+            db.execute("ALTER TABLE beers ADD COLUMN active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))")
+            db.execute("""CREATE TABLE product_mappings (
+                variant_id TEXT PRIMARY KEY,
+                beer_id INTEGER REFERENCES beers(id),
+                serving_ml INTEGER NOT NULL CHECK(serving_ml >= 0),
+                channel TEXT NOT NULL CHECK(channel IN ('draft','can','distribution','ignored')),
+                CHECK((channel = 'ignored' AND beer_id IS NULL AND serving_ml = 0)
+                    OR (channel != 'ignored' AND beer_id IS NOT NULL AND serving_ml > 0))
+            )""")
+            db.execute("PRAGMA user_version = 3")
 
 
 def ready(path):

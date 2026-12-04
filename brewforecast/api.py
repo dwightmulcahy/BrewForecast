@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from brewforecast.auth import authorized
+from brewforecast.catalog import catalog_router
 from brewforecast.db import initialize, ready
 
 
@@ -42,6 +43,11 @@ def create_app(database=None, *, public=None, credentials=None):
         ):
             response = JSONResponse({"detail": "Authentication required"}, status_code=401,
                                     headers={"WWW-Authenticate": 'Basic realm="BrewForecast", charset="UTF-8"'})
+        elif request.method not in {"GET", "HEAD", "OPTIONS"} and (
+            request.headers.get("X-BrewForecast-Request") != "1"
+            or request.headers.get("Sec-Fetch-Site") == "cross-site"
+        ):
+            response = JSONResponse({"detail": "Request verification required"}, status_code=403)
         else:
             response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
@@ -61,6 +67,8 @@ def create_app(database=None, *, public=None, credentials=None):
     @app.get("/api/about")
     def about():
         return {"started_at": started_at}
+
+    app.include_router(catalog_router(database))
 
     if public.is_dir():
         app.mount("/", StaticFiles(directory=public, html=True), name="web")
