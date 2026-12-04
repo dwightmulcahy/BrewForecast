@@ -99,7 +99,7 @@ async function forecasts() {
       ['Inventory', liters(f.stock_ml)], ['Daily demand', f.forecast ? liters(f.forecast.daily_ml) : 'Insufficient history'],
       ['Days remaining', f.days_remaining], ['Brew by', f.brew_date], ['Stockout', f.stockout_date],
       ['Reorder level', f.reorder_ml == null ? null : liters(f.reorder_ml)], ['Backtest MAE', f.forecast ? liters(f.forecast.backtest_mae_ml) : null],
-      ['Demand model', f.forecast?.method === 'weekday' ? 'Weekday pattern (day-by-day stock projection)' : f.forecast?.method ?? null],
+      ['Demand model', f.forecast?.method === 'annual_seasonal' ? 'Annual seasonal pattern (calendar-month projection)' : f.forecast?.method === 'weekday' ? 'Weekday pattern (day-by-day stock projection)' : f.forecast?.method ?? null],
     ].flatMap(([k,v]) => [text('dt',k),text('dd',v)])),
     text('p', f.provisional ? 'Provisional: incomplete or stale data.' : 'Historical stock availability may be incomplete.'),
     ...(f.with_scheduled_supply?.stockout_date ? [text('p','Conditional stockout with scheduled supply: '+f.with_scheduled_supply.stockout_date),text('p','Conditional brew date: '+f.with_scheduled_supply.brew_date)] : []),
