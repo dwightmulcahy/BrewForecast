@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 @contextmanager
@@ -108,6 +108,13 @@ def initialize(path):
                 sent_at TEXT NOT NULL
             )""")
             db.execute("PRAGMA user_version = 6")
+        if version < 7:
+            db.execute("""CREATE TABLE mapping_audit (
+                id INTEGER PRIMARY KEY, variant_id TEXT NOT NULL,
+                old_mapping TEXT NOT NULL, new_mapping TEXT NOT NULL,
+                reason TEXT NOT NULL, changed_at TEXT NOT NULL
+            )""")
+            db.execute("PRAGMA user_version = 7")
 
 
 def ready(path):

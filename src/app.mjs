@@ -153,7 +153,21 @@ async function mappings() {
   return [text('h2','Loyverse product mappings'),text('p','Map each variant to a beer and serving size. Existing mappings require controlled reconciliation to change.'),
     ...items.map(v=>{
       const label = [v.item_name,v.variant.sku,v.variant.option1_value,v.variant.option2_value,v.variant.option3_value].filter(Boolean).join(' · ');
-      if (v.mapping) return el('article',{className:'editor'},text('h3',label),text('p',v.mapping.channel+' · '+v.mapping.serving_ml+' mL · '+(beers.find(b=>b.id===v.mapping.beer_id)?.name ?? 'Ignored')));
+      if (v.mapping) {
+        const old = {beer_id:v.mapping.beer_id,serving_ml:v.mapping.serving_ml,channel:v.mapping.channel};
+        const correction = form('Correct historical mapping',[
+          field('Beer','beer_id','select',old.beer_id??'',choices),
+          field('Channel','channel','select',old.channel,[...stockChoices,['distribution','Distribution'],['ignored','Ignored']]),
+          field('Serving volume (mL)','serving_ml','number',old.serving_ml),
+          field('Reason (at least 10 characters)','reason'),
+          field('Recalculate historical sales and inventory','confirm','checkbox',false),
+        ],'Apply correction',f=>{
+          if (!f.confirm.checked) throw new Error('Confirm historical recalculation first.');
+          const replacement = f.channel.value==='ignored'?{channel:'ignored'}:{beer_id:Number(f.beer_id.value),channel:f.channel.value,serving_ml:Number(f.serving_ml.value)};
+          return api('pos/mappings/'+encodeURIComponent(v.variant_id)+'/correct','POST',{expected:old,replacement,reason:f.reason.value,confirm_historical_recalculation:true});
+        });
+        return el('details',{className:'editor'},text('summary',label || v.variant_id),text('p',old.channel+' · '+old.serving_ml+' mL · '+(beers.find(b=>b.id===old.beer_id)?.name ?? 'Ignored')),text('p','Warning: changes apply retroactively. Reconcile physical inventory after correction.'),correction);
+      }
       return form(label || v.variant_id,[field('Beer','beer_id','select','',choices),field('Channel','channel','select','draft',[...stockChoices,['distribution','Distribution'],['ignored','Ignored']]),field('Serving volume (mL)','serving_ml','number',473)],'Save mapping',f=>api('pos/mappings/'+encodeURIComponent(v.variant_id),'PUT',f.channel.value==='ignored'?{channel:'ignored'}:{beer_id:Number(f.beer_id.value),channel:f.channel.value,serving_ml:Number(f.serving_ml.value)}));
     }),...(items.length ? [] : [text('p','No POS variants imported yet.')])];
 }

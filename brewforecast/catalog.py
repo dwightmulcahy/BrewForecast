@@ -1,4 +1,5 @@
 """Beer configuration and explicit POS variant mappings."""
+from datetime import datetime, timezone
 import json
 import sqlite3
 from typing import Literal
@@ -33,6 +34,13 @@ class Mapping(BaseModel):
         elif self.beer_id is None or self.serving_ml == 0:
             raise ValueError("Beer and serving volume required")
         return self
+
+
+class MappingCorrection(BaseModel):
+    expected: Mapping
+    replacement: Mapping
+    reason: str = Field(min_length=10, max_length=500, pattern=r"\S")
+    confirm_historical_recalculation: Literal[True]
 
 
 def catalog_router(database):
@@ -106,5 +114,34 @@ def catalog_router(database):
             except sqlite3.IntegrityError:
                 raise HTTPException(422, "Beer not found") from None
             return {"variant_id": variant_id, **mapping.model_dump()}
+
+    @router.post("/pos/mappings/{variant_id}/correct")
+    def correct_mapping(variant_id: str, correction: MappingCorrection):
+        with connection(database) as db:
+            db.execute("BEGIN IMMEDIATE")
+            old = db.execute("SELECT * FROM product_mappings WHERE variant_id=?", (variant_id,)).fetchone()
+            if not old:
+                raise HTTPException(404, "Mapping not found")
+            expected = correction.expected.model_dump()
+            replacement = correction.replacement.model_dump()
+            if any(old[k] != v for k, v in expected.items()):
+                raise HTTPException(409, "Mapping changed; reload before correcting")
+            if expected == replacement:
+                return dict(old)
+            try:
+                db.execute("""UPDATE product_mappings SET beer_id=:beer_id,
+                    serving_ml=:serving_ml,channel=:channel WHERE variant_id=:variant_id""",
+                    {**replacement,"variant_id":variant_id})
+            except sqlite3.IntegrityError:
+                raise HTTPException(422, "Beer not found") from None
+            db.execute("""INSERT INTO mapping_audit(variant_id,old_mapping,new_mapping,reason,changed_at)
+                VALUES (?,?,?,?,?)""", (variant_id,json.dumps(expected),json.dumps(replacement),
+                correction.reason,datetime.now(timezone.utc).isoformat()))
+            return {"variant_id":variant_id,**replacement}
+
+    @router.get("/pos/mapping-audit")
+    def mapping_audit():
+        with connection(database) as db:
+            return [dict(row) for row in db.execute("SELECT * FROM mapping_audit ORDER BY id DESC LIMIT 500")]
 
     return router
