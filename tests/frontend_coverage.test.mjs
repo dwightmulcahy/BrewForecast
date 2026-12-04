@@ -19,3 +19,13 @@ test('missing files count as zero; multiple visits combine',()=>{
   assert.equal(rows[1].percent,0);
   assert.throws(()=>report({'app.mjs':'abc'},[{url:'http://localhost/app.mjs',text:'old',ranges:[]}]),/mismatch/);
 });
+
+test('CDP nested unexecuted ranges override parent execution; visits union',()=>{
+  const record={url:'http://localhost/app.mjs',source:'abcdefgh',functions:[
+    {ranges:[{startOffset:0,endOffset:8,count:1},{startOffset:2,endOffset:6,count:0}]},
+    {ranges:[{startOffset:3,endOffset:4,count:1}]},
+  ]};
+  assert.equal(report({'app.mjs':'abcdefgh'},[record])[0].executed,5);
+  const other={...record,functions:[{ranges:[{startOffset:2,endOffset:6,count:1}]}]};
+  assert.equal(report({'app.mjs':'abcdefgh'},[record,other])[0].percent,100);
+});
