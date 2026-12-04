@@ -2,6 +2,8 @@
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import os
+import logging
+import time
 from pathlib import Path
 import sqlite3
 
@@ -11,7 +13,8 @@ from fastapi.staticfiles import StaticFiles
 
 from brewforecast.auth import authorized
 from brewforecast.catalog import catalog_router
-from brewforecast.db import initialize, ready
+from brewforecast.db import initialize, ready, SCHEMA_VERSION
+from brewforecast.logging_config import configure_logging, event
 from brewforecast.inventory import inventory_router
 from brewforecast.forecast import forecast_router
 from brewforecast.production import production_router
@@ -24,16 +27,26 @@ def create_app(database=None, *, public=None, credentials=None):
 
     @asynccontextmanager
     async def lifespan(app):
+        configure_logging()
         configured = credentials
         if configured is None:
             password = os.environ.get("BREWFORECAST_PASSWORD", "")
             if password:
                 configured = (os.environ.get("BREWFORECAST_USERNAME", "admin"), password)
         if os.environ.get("BREWFORECAST_REQUIRE_AUTH") == "1" and not configured:
+            event("startup_failed", logging.ERROR, error_type="MissingCredentials")
             raise RuntimeError("BrewForecast credentials are required")
         app.state.credentials = configured
-        initialize(database)
-        yield
+        try:
+            initialize(database)
+        except Exception as error:
+            event("startup_failed", logging.ERROR, error_type=type(error).__name__)
+            raise
+        event("app_start", schema_version=SCHEMA_VERSION)
+        try:
+            yield
+        finally:
+            event("app_stop")
 
     app = FastAPI(title="BrewForecast", lifespan=lifespan, docs_url=None,
                   redoc_url=None, openapi_url=None)
@@ -57,6 +70,35 @@ def create_app(database=None, *, public=None, credentials=None):
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'"
         return response
+
+    @app.middleware("http")
+    async def request_logging(request: Request, call_next):
+        started = time.monotonic()
+        method = request.method if request.method in {"GET","HEAD","OPTIONS","POST","PUT","PATCH","DELETE"} else "OTHER"
+        status = 500
+        failure = {}
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            return response
+        except Exception as error:
+            failure = {"error_type": type(error).__name__}
+            raise
+        finally:
+            route = getattr(request.scope.get("route"), "path", None)
+            # Only trusted route templates, never actual URLs or parameter values.
+            if route is None:
+                route = "/health" if request.url.path == "/health" else "(unmatched)"
+            if status >= 500:
+                level = logging.ERROR
+            elif status >= 400:
+                level = logging.WARNING
+            elif route == "/health" or not route.startswith("/api"):
+                level = logging.DEBUG
+            else:
+                level = logging.INFO
+            event("http_request", level, method=method, route=route, status=status,
+                  duration_ms=round((time.monotonic()-started)*1000, 2), **failure)
 
     @app.get("/health")
     def health():
