@@ -114,6 +114,9 @@ jobs:
             --pids-limit 200 --memory 256m \
             -e BREWFORECAST_USERNAME=ci -e BREWFORECAST_PASSWORD=ci-only-password \
             "$IMAGE"
+      - name: Verify production timezone and forecast endpoint
+        run: |
+          docker exec app /opt/venv/bin/python -c "from zoneinfo import ZoneInfo; ZoneInfo('America/Costa_Rica')"
       - name: Check /health
         run: |
           for i in $(seq 1 30); do
@@ -121,6 +124,8 @@ jobs:
             sleep 1
           done
           echo "::error::/health never became ready"; exit 1
+      - name: Check authenticated forecast endpoint
+        run: curl -fsS -u ci:ci-only-password "http://localhost:${PORT}/api/forecasts"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: ${{ env.NODE_VERSION }}

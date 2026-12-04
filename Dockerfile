@@ -19,7 +19,7 @@ ENV PORT=8080 BREWFORECAST_DB=/data/brewforecast.sqlite3 BREWFORECAST_PUBLIC=/ap
 WORKDIR /app
 COPY --from=build /app/dist/web ./public
 COPY requirements.txt ./
-RUN apk upgrade --no-cache && apk add --no-cache python3 \
+RUN apk upgrade --no-cache && apk add --no-cache python3 tzdata \
  && apk add --no-cache --virtual .python-build-deps py3-pip \
  && python3 -m venv /opt/venv \
  && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt \
