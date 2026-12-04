@@ -1,10 +1,183 @@
-import { initVersionLabel } from './about.mjs';
+import { initVersionLabel, readBuildInfo } from './about.mjs';
 
 initVersionLabel();
 const main = document.querySelector('#main');
-const heading = document.createElement('h2');
-heading.textContent = 'Brewery production forecasting';
-const status = document.createElement('p');
-status.textContent = 'Initial setup: sales synchronization and inventory management are not yet available.';
-main.append(heading, status);
+const el = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+};
+const text = (tag, value) => el(tag, { textContent: String(value ?? '—') });
+const liters = value => value == null ? 'Not counted' : (value / 1000).toFixed(2) + ' L';
+const status = el('p', { role: 'status', className: 'notice' });
+const panel = el('section', { className: 'workspace' });
+let current = 'Forecasts';
+let generation = 0;
+
+async function api(path, method = 'GET', body) {
+  const response = await fetch('/api/' + path, {
+    method, cache: 'no-store',
+    headers: body === undefined ? {} : {'Content-Type':'application/json', 'X-BrewForecast-Request':'1'},
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(typeof error.detail === 'string' ? error.detail : 'Request failed (' + response.status + ')');
+  }
+  return response.json();
+}
+
+function table(headers, rows) {
+  const head = el('thead', {}, el('tr', {}, ...headers.map(h => text('th', h))));
+  const body = el('tbody', {}, ...rows.map(row => el('tr', {}, ...row.map(v => el('td', {}, v instanceof Node ? v : String(v ?? '—'))))));
+  return el('div', {className:'table-wrap'}, el('table', {}, head, body));
+}
+
+function field(label, name, type = 'text', value = '', options = []) {
+  const input = type === 'select'
+    ? el('select', {name}, ...options.map(([v, label]) => el('option', {value:String(v), textContent:label})))
+    : el('input', {name, type, required:true, step:type === 'number' ? '1' : undefined});
+  if (type === 'checkbox') input.checked = Boolean(value);
+  else input.value = String(value ?? '');
+  input.setAttribute('aria-label', label);
+  return el('label', {}, text('span', label), input);
+}
+
+function form(title, fields, submit, handler) {
+  const button = el('button', {type:'submit', textContent:submit, className:'primary'});
+  const node = el('form', {className:'editor'}, text('h3', title), el('div', {className:'fields'}, ...fields), button);
+  node.addEventListener('submit', async event => {
+    event.preventDefault();
+    button.disabled = true;
+    status.textContent = 'Saving…';
+    try {
+      await handler(node.elements);
+      status.textContent = 'Saved.';
+      await render(current, true);
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return node;
+}
+
+const stockChoices = [['draft','Draft / kegs'],['can','Cans']];
+const beerFields = b => [
+  field('Name','name','text',b.name), field('Style','style','text',b.style),
+  field('Keg volume (mL)','keg_ml','number',b.keg_ml ?? 19558),
+  field('Draft loss (%)','loss','number',(b.loss_bps ?? 400)/100),
+  field('Production lead (days)','lead_days','number',b.lead_days ?? 21),
+  field('Safety buffer (days)','safety_days','number',b.safety_days ?? 7),
+  field('Batch yield (mL)','batch_yield_ml','number',b.batch_yield_ml ?? 0),
+  field('Active','active','checkbox',b.active ?? true),
+];
+function beerPayload(f) {
+  return {name:f.name.value.trim(), style:f.style.value.trim(), keg_ml:Number(f.keg_ml.value),
+    loss_bps:Math.round(Number(f.loss.value)*100), lead_days:Number(f.lead_days.value),
+    safety_days:Number(f.safety_days.value), batch_yield_ml:Number(f.batch_yield_ml.value), active:f.active.checked};
+}
+const beerEditor = b => {
+  const fields = beerFields(b);
+  fields[1].querySelector('input').required = false;
+  fields[3].querySelector('input').step = '0.01';
+  return form(b.id ? 'Edit ' + b.name : 'Add beer', fields, 'Save beer',
+    f => api('beers' + (b.id ? '/' + b.id : ''), b.id ? 'PUT' : 'POST', beerPayload(f)));
+};
+
+async function forecasts() {
+  const data = await api('forecasts');
+  const warnings = [];
+  if (data.stale_sales) warnings.push('Sales synchronization is stale or has not run.');
+  if (data.unmapped_variants.length) warnings.push(data.unmapped_variants.length + ' unmapped POS variants.');
+  if (data.invalid_receipt_count) warnings.push('Some receipt data could not be processed.');
+  const cards = data.forecasts.map(f => el('article', {className:'forecast-card'},
+    text('h3', f.name + ' · ' + f.stock_type),
+    el('strong', {className:f.status === 'brew_now' ? 'urgent' : '', textContent:f.status.replaceAll('_',' ')}),
+    el('dl', {}, ...[
+      ['Inventory', liters(f.stock_ml)], ['Daily demand', f.forecast ? liters(f.forecast.daily_ml) : 'Insufficient history'],
+      ['Days remaining', f.days_remaining], ['Brew by', f.brew_date], ['Stockout', f.stockout_date],
+      ['Reorder level', f.reorder_ml == null ? null : liters(f.reorder_ml)], ['Backtest MAE', f.forecast ? liters(f.forecast.backtest_mae_ml) : null],
+    ].flatMap(([k,v]) => [text('dt',k),text('dd',v)])),
+    text('p', f.provisional ? 'Provisional: incomplete or stale data.' : 'Historical stock availability may be incomplete.')));
+  return [text('h2','Demand forecasts'), text('p','As of ' + data.as_of), ...warnings.map(w => el('p',{className:'warning',textContent:w})),
+    cards.length ? el('div',{className:'cards'},...cards) : text('p','Add beers and import sales to begin forecasting.')];
+}
+
+async function inventory() {
+  const [data, beers, events] = await Promise.all([api('inventory'),api('beers'),api('inventory/events')]);
+  const choices = beers.map(b => [b.id,b.name]);
+  let pendingKey = null;
+  let pendingPayload = null;
+  const editor = form('Record inventory event', [
+    field('Beer','beer_id','select',choices[0]?.[0],choices),
+    field('Stock type','stock_type','select','draft',stockChoices),
+    field('Event','kind','select','count',[['count','Physical count'],['packaged','Packaged'],['waste','Waste'],['adjustment','Adjustment'],['distribution','Distribution (not in POS)']]),
+    field('Quantity (mL)','volume_ml','number','0'),
+    field('Local date/time','occurred_at','datetime-local', new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16)),
+    field('Reason / reference','note'),
+  ],'Record event', f => {
+    if (!f.beer_id.value) throw new Error('Add a beer first.');
+    let volume = Number(f.volume_ml.value);
+    if (['waste','distribution'].includes(f.kind.value)) volume = -Math.abs(volume);
+    const payload = {beer_id:Number(f.beer_id.value),stock_type:f.stock_type.value,
+      kind:f.kind.value,volume_ml:volume,occurred_at:new Date(f.occurred_at.value).toISOString(),note:f.note.value};
+    const signature = JSON.stringify(payload);
+    if (signature !== pendingPayload) {
+      pendingKey = Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8,'0')).join('');
+      pendingPayload = signature;
+    }
+    return api('inventory/events','POST',{event_key:pendingKey,...payload});
+  });
+  return [text('h2','Inventory'),text('p','Counts are physical baselines. Enter distribution only if it is not recorded in the POS.'),
+    table(['Beer','Stock','Volume','Sixtel equivalents','Counted at'],data.stocks.map(s=>[s.name,s.stock_type,liters(s.volume_ml),s.stock_type==='draft'&&s.volume_ml!=null?(s.volume_ml/s.keg_ml).toFixed(2):null,s.counted_at])),
+    data.unmapped_variants.length ? el('p',{className:'warning',textContent:'Unmapped products: '+data.unmapped_variants.join(', ')}) : text('p','No unmapped receipts reported.'),
+    ...(choices.length ? [editor] : [text('p','Add beers before recording stock.')]),
+    text('h3','Recent inventory events'),table(['Date','Beer','Stock','Event','Volume','Note'],events.map(e=>[e.occurred_at,beers.find(b=>b.id===e.beer_id)?.name,e.stock_type,e.kind,liters(e.volume_ml),e.note]))];
+}
+
+async function beers() {
+  const items = await api('beers');
+  return [text('h2','Beer configuration'), beerEditor({}), ...items.map(b=> {
+    const details = el('details',{className:'editor'},text('summary',b.name + (b.active ? '' : ' (inactive)')),beerEditor(b));
+    return details;
+  })];
+}
+
+async function mappings() {
+  const [items, beers] = await Promise.all([api('pos/variants'),api('beers')]);
+  const choices = [['','Select beer'],...beers.map(b=>[b.id,b.name])];
+  return [text('h2','Loyverse product mappings'),text('p','Map each variant to a beer and serving size. Existing mappings require controlled reconciliation to change.'),
+    ...items.map(v=>{
+      const label = [v.item_name,v.variant.sku,v.variant.option1_value,v.variant.option2_value,v.variant.option3_value].filter(Boolean).join(' · ');
+      if (v.mapping) return el('article',{className:'editor'},text('h3',label),text('p',v.mapping.channel+' · '+v.mapping.serving_ml+' mL · '+(beers.find(b=>b.id===v.mapping.beer_id)?.name ?? 'Ignored')));
+      return form(label || v.variant_id,[field('Beer','beer_id','select','',choices),field('Channel','channel','select','draft',[...stockChoices,['distribution','Distribution'],['ignored','Ignored']]),field('Serving volume (mL)','serving_ml','number',473)],'Save mapping',f=>api('pos/mappings/'+encodeURIComponent(v.variant_id),'PUT',f.channel.value==='ignored'?{channel:'ignored'}:{beer_id:Number(f.beer_id.value),channel:f.channel.value,serving_ml:Number(f.serving_ml.value)}));
+    }),...(items.length ? [] : [text('p','No POS variants imported yet.')])];
+}
+
+const views = {Forecasts:forecasts,Inventory:inventory,Beers:beers,'POS mappings':mappings};
+const nav = el('nav',{className:'tabs',ariaLabel:'Brewery operations'});
+for (const name of Object.keys(views)) nav.append(el('button',{type:'button',textContent:name,onclick:()=>render(name)}));
+nav.append(el('button',{type:'button',textContent:'Refresh',onclick:()=>render(current)}));
+async function render(name, keepStatus = false) {
+  current = name;
+  const token = ++generation;
+  for (const button of nav.querySelectorAll('button')) button.setAttribute('aria-pressed',String(button.textContent===name));
+  panel.replaceChildren(text('p','Loading…'));
+  if (!keepStatus) status.textContent = '';
+  try {
+    const nodes = await views[name]();
+    if (token === generation) panel.replaceChildren(...nodes);
+  } catch (error) {
+    if (token === generation) panel.replaceChildren(el('p',{className:'warning',textContent:error.message}));
+  }
+}
+main.append(text('h2','Brewery production forecasting'));
+if (readBuildInfo()?.edition === 'offline' || location.protocol === 'file:') {
+  main.append(text('p','The live BrewForecast server is required for inventory and forecasts.'));
+} else {
+  main.append(nav,status,panel);
+  render(current);
+}
 document.body.dataset.ready = 'true';

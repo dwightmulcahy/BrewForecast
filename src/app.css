@@ -30,3 +30,28 @@ dialog.about a { color: var(--accent); }
 .about-actions button { font: inherit; font-size: 14px; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
 .about-actions button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 @media (prefers-color-scheme: dark) { .about-actions button.primary { color: #0b1015; } }
+
+main { max-width: 1250px; margin: auto; }
+.tabs { display:flex; flex-wrap:wrap; gap:8px; margin: 12px 0; }
+.tabs button, .editor button { font:inherit; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:var(--ink); padding:8px 14px; cursor:pointer; }
+.tabs button[aria-pressed="true"], .editor button.primary { background:var(--accent); color:var(--panel); }
+button:disabled { opacity:.6; cursor:wait; }
+.cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr)); gap:16px; }
+.forecast-card,.editor { border:1px solid var(--line); background:var(--panel); border-radius:10px; padding:16px; margin-bottom:12px; }
+.forecast-card h3,.editor h3 { margin:0 0 10px; }
+.forecast-card dl { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+.forecast-card dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; }
+.forecast-card dt,.forecast-card p { color:var(--muted); }
+.warning,.urgent { color:#a43c16; font-weight:600; }
+@media(prefers-color-scheme:dark) { .warning,.urgent {color:#ffb38f;} }
+.notice { min-height:1.5em; }
+.fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr)); gap:12px; margin-bottom:14px; }
+.fields label { display:flex; flex-direction:column; gap:4px; }
+.fields input,.fields select { font:inherit; min-width:0; padding:8px; border:1px solid var(--line); border-radius:5px; background:var(--bg); color:var(--ink); }
+.fields input[type="checkbox"] { align-self:start; width:20px; height:20px; }
+.table-wrap { overflow-x:auto; margin:12px 0 20px; }
+table { border-collapse:collapse; width:100%; background:var(--panel); }
+th,td { padding:10px; text-align:left; border-bottom:1px solid var(--line); white-space:nowrap; }
+th { color:var(--muted); font-size:.9rem; }
+summary { cursor:pointer; font-weight:600; }
+details .editor { margin:12px 0 0; }

@@ -57,3 +57,25 @@ test('about endpoint reports when the server started', async ({ request }) => {
   expect(res.ok()).toBeTruthy();
   expect(Date.parse((await res.json()).started_at)).toBeLessThanOrEqual(Date.now());
 });
+
+test('operations dashboard supports beer setup and physical stock counts', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('heading', {name:'Demand forecasts'})).toBeVisible();
+  await page.getByRole('button',{name:'Beers',exact:true}).click();
+  const editor = page.locator('form').first();
+  const name = 'Smoke IPA ' + Date.now();
+  await editor.getByLabel('Name',{exact:true}).fill(name);
+  await editor.getByRole('button',{name:'Save beer'}).click();
+  await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
+  await expect(page.getByText(name,{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Inventory',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Record inventory event'})).toBeVisible();
+  await page.getByLabel('Beer',{exact:true}).selectOption({label:name});
+  await page.getByLabel('Quantity (mL)').fill('19558');
+  await page.getByLabel('Reason / reference').fill('Smoke test opening count');
+  await page.getByRole('button',{name:'Record event'}).click();
+  await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
+  await expect(page.getByRole('cell',{name:'1.00',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'POS mappings',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Loyverse product mappings'})).toBeVisible();
+});
