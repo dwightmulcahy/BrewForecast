@@ -8,6 +8,7 @@ from threading import Event
 import time
 
 from brewforecast.db import initialize
+from brewforecast.automatic_backup import run_backup
 from brewforecast.sync_cli import main as sync
 from brewforecast.notifications import main as notify
 
@@ -21,12 +22,14 @@ def interval(env, key, default):
     return value
 
 
-def run(stop, env=os.environ, clock=time.monotonic, sync_job=sync, email_job=notify):
+def run(stop, env=os.environ, clock=time.monotonic, sync_job=sync, email_job=notify, backup_job=run_backup):
     jobs = []
     if env.get("LOYVERSE_API_TOKEN"):
         jobs.append(("POS sync", interval(env,"BREWFORECAST_SYNC_SECONDS",900), sync_job))
     if env.get("BREWFORECAST_EMAIL_ENABLED") == "1":
         jobs.append(("Email alerts", interval(env,"BREWFORECAST_EMAIL_SECONDS",3600), email_job))
+    if env.get("BREWFORECAST_BACKUP_ENABLED", "1") == "1":
+        jobs.append(("Database backup", interval(env,"BREWFORECAST_BACKUP_SECONDS",86400), lambda: backup_job(env)))
     due = [clock()] * len(jobs)
     while not stop.is_set():
         for i, (label, seconds, job) in enumerate(jobs):
