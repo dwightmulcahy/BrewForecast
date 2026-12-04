@@ -8,7 +8,7 @@ services:
     ports:
       - "${HOST_PORT:-8080}:8080"
     volumes:
-      - ${QNAP_DATA_DIR:-/share/Container/app/data}:/data
+      - ${QNAP_DATA_DIR:-/share/Data/config/brewforecast}:/data
     init: true
     read_only: true
     tmpfs:
