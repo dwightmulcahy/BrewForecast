@@ -106,7 +106,7 @@ The worker checks for a verified daily UTC snapshot on startup and every 86400 s
 
 ### Annual seasonal demand
 
-An optional data-driven calendar-month model competes against rolling averages and weekday patterns on the same held-out observations. It requires two distinct completed year-months with at least 20 eligible days for every month of the year. Only completed historical months contribute; the current partial month and future data never enter historical predictions. The model uses the two most recent sufficiently observed years per month and is selected only on lower backtest MAE. History is capped at three years; if history is insufficient, the existing models remain available. Seasonality is based on actual recorded beer sales, not assumed tourist multipliers. Historical availability and receipt completeness remain important limitations. Seasonal stock projections follow calendar months, and do not yet combine weekday and annual effects.
+An optional data-driven calendar-month model competes against rolling averages and weekday patterns on the same held-out observations. It requires two distinct completed year-months with at least 20 eligible days for every month of the year. Only completed historical months contribute; the current partial month and future data never enter historical predictions. The model uses the two most recent sufficiently observed years per month and is selected only on lower backtest MAE. History is capped at three years; if history is insufficient, the existing models remain available. Seasonality is based on actual recorded beer sales, not assumed tourist multipliers. Historical availability and receipt completeness remain important limitations. Seasonal stock projections follow calendar months; the combined annual and weekday model is described below.
 
 ### Frontend coverage
 
@@ -122,8 +122,46 @@ A seventh candidate (`annual_weekday`) learns an 84-cell calendar-month and week
 
 ### Historical monthly sales API
 
-Schema 8 stores brewery-wide monthly sales independently from POS and stock events. GET /api/history/monthly returns ordered records with calculated physical volumes. POST /api/history/monthly/import accepts `{\"rows\":[{\"month\":\"2025-01-01\",\"taproom_pints\":100,\"distribution_kegs\":2,\"distribution_cans\":24,\"pint_ml\":473,\"keg_ml\":19558,\"can_ml\":473}]}` (synthetic example). Use authentication and the X-BrewForecast-Request: 1 header for writes. Choose volumes applicable to each month; do not assume modern packaging sizes for older records. Quantities and serving volumes are integers. Only completed months are accepted. Identical reimports are idempotent; any conflicting existing month aborts the complete import. Financial figures are not stored by this API. Monthly history does not yet affect forecasts or inventory; CSV preview and seasonal modeling are separate follow-up work.
+Schema 8 stores brewery-wide monthly sales independently from POS and stock events. GET /api/history/monthly returns ordered records with calculated physical volumes. POST /api/history/monthly/import accepts `{\"rows\":[{\"month\":\"2025-01-01\",\"taproom_pints\":100,\"distribution_kegs\":2,\"distribution_cans\":24,\"pint_ml\":473,\"keg_ml\":19558,\"can_ml\":473}]}` (synthetic example). Use authentication and the X-BrewForecast-Request: 1 header for writes. Choose volumes applicable to each month; do not assume modern packaging sizes for older records. Quantities and serving volumes are integers. Only completed months are accepted. Identical reimports are idempotent; any conflicting existing month aborts the complete import. Financial figures are not stored by this API. Monthly history can inform seasonal demand forecasts and rolling backtests, but never alters physical inventory.
 
 ### Historical hybrid forecasting
 
 The historical_hybrid candidate combines normalized brewery-wide taproom seasonality (shrunk halfway toward neutral) with beer-specific recent POS weekday rates, shrunk toward the recent mean. It uses only completed historical years and prior eligible POS observations at each validation cutoff. At least 28 prior eligible days and three observations per weekday are required. It competes against existing models on identical held-out days and loses ties. It is currently restricted to draft-only demand; distribution and packaged sales are not assigned unrelated aggregate factors. Monthly imports never generate POS receipts or inventory movements. Backtested performance remains conditional on the completeness of source history.
+
+
+### Deployment acceptance checklist
+
+Run from the QNAP Compose project directory after the app has initialized its database. Use a verified image version or digest rather than a floating latest tag for a controlled rollout.
+
+```sh
+docker compose -f compose.qnap.yaml ps
+docker compose -f compose.qnap.yaml exec -T app /opt/venv/bin/python -m brewforecast.preflight
+docker compose -f compose.qnap.yaml exec -T app /opt/venv/bin/python -m brewforecast.preflight --network
+docker compose -f compose.qnap.yaml exec -T worker /opt/venv/bin/python -m brewforecast.worker_health
+docker compose -f compose.qnap.yaml logs --tail=100 app worker
+```
+
+The preflight probes configured external connections only when requested; it does not import sales or deliver email. A disabled or not_checked probe is not a successful integration test. Do not publish configuration dumps, tokens or raw receipts. The worker health check verifies worker activity rather than merely process existence.
+
+Before using brew recommendations for actual production, record evidence for each acceptance criterion:
+
+| Criterion | Required evidence |
+| --- | --- |
+| Release identity | Verified image digest, application version and passing CI for the exact release commit |
+| Storage | Persistent writable local data directory; successful backup and disposable offline restore |
+| Authentication | Unauthenticated application and data requests rejected; health endpoint exposes no private records; HTTPS terminates at trusted proxy |
+| POS synchronization | Completed historical import; receipt totals reconciled to Back Office for representative months, including cancellations and refunds |
+| Mapping | All relevant beer variants mapped to actual serving volume and stock type; non-beer products explicitly ignored |
+| Historical data | Preview and import completed months; check physical volumes before and after the August 2026 can-size transition; repeat import is unchanged |
+| Inventory | Dated opening counts independently checked against physical draft and packaged stock; historical sales do not deduct again |
+| Forecasting | Inspect low-data and stale-data warnings, per-channel estimates, monthly backtest MAE/WAPE/bias and brew-by dates; reconcile sample calculations |
+| Production | Schedule a test batch in a disposable database, verify equipment reservations and confirm actual packaging changes stock exactly once |
+| Worker | Observe multiple synchronization cycles and a verified backup; verify heartbeat and failure status |
+| Notifications | If enabled, confirm an actual authorized test alert, TLS and duplicate suppression |
+| Recovery | Record rollback image digest and verified backup; rehearse restore separately before upgrading production |
+
+Never run synthetic inventory or production transactions against the live brewery database. Live acceptance is an operator sign-off, not a result inferred from mocked automated tests. Packaged-can POS demand currently combines retail and wholesale cans unless separately modeled; channel-level draft forecasts are informational alongside the shared-stock projection. Historical monthly backtests evaluate aggregate data rather than beer-level daily forecast accuracy.
+
+### Historical accuracy and channel demand
+
+The Historical sales view displays physical monthly volumes, matched-month year-over-year changes, normalized seasonal factors and rolling one-month-ahead model comparisons. MAE is absolute error in volume, WAPE is absolute error relative to total actual volume (unavailable for zero total), and positive bias indicates overprediction. Missing months are not treated as zero. Taproom and distribution keg estimates use independent observed histories; only taproom draft receives the draft-loss adjustment. Both use one shared physical draft inventory.
