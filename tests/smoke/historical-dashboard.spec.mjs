@@ -14,6 +14,10 @@ test('historical dashboard displays actual imported volumes and comparable month
   const missing={factors:null,years:[],status:'insufficient_history'};
   await page.route('**/api/**',async route=>{
     const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/backtest')) return route.fulfill({json:{profiles:{
+      taproom:{preferred_model:'historical_seasonal',models:{recent_daily_rate:{observations:12,mae_ml:1000,wape_pct:10,bias_ml:500},historical_seasonal:{observations:12,mae_ml:500,wape_pct:null,bias_ml:-100}}},
+      distribution_keg:{models:null},distribution_can:{models:null}
+    }}});
     if(path.endsWith('/seasonality')) return route.fulfill({json:{profiles:{taproom:available,distribution_keg:missing,distribution_can:missing}}});
     if(path.endsWith('/monthly')) return route.fulfill({json:empty?[]:rows});
     return route.fulfill({json:{forecasts:[],unmapped_variants:[]}});
@@ -28,6 +32,9 @@ test('historical dashboard displays actual imported volumes and comparable month
   await expect(page.getByText('1.00×',{exact:true})).toHaveCount(12);
   await expect(page.getByText('Unavailable: insufficient history',{exact:true})).toHaveCount(2);
   await expect(page.locator('meter')).toHaveCount(4);
+  await expect(page.getByText('Preferred model: historical seasonal')).toBeVisible();
+  await expect(page.getByText('10.0%',{exact:true})).toBeVisible();
+  await expect(page.getByText('Insufficient comparable months for backtesting.')).toHaveCount(2);
   const coverage=await page.coverage.stopJSCoverage();
   await mkdir('frontend-coverage',{recursive:true});
   await writeFile('frontend-coverage/historical-dashboard.json',JSON.stringify(coverage));
