@@ -40,3 +40,22 @@ def test_catalog(tmp_path):
         assert put("w", {**mapping, "channel": "ignored"}).status_code == 422
         assert put("w", {"channel": "ignored"}).status_code == 200
         assert client.get("/api/pos/variants").json()[0]["mapping"]["serving_ml"] == 473
+
+
+def test_supply_classification(tmp_path):
+    path = tmp_path / "db"
+    with TestClient(create_app(path)) as client:
+        with connection(path) as db:
+            db.execute("INSERT INTO beers(name,keg_ml,loss_bps,lead_days,safety_days) VALUES ('Legacy',19558,400,21,7)")
+        assert client.get("/api/beers").json()[0]["supply_type"] == "house_brewed"
+        data = {"name": "Purchased lager", "supply_type": "purchased", "supplier": "Synthetic supplier", "purchase_lead_days": 3}
+        created = client.post("/api/beers", json=data, headers=HEADERS)
+        assert created.status_code == 201
+        identity = created.json()["id"]
+        assert client.put(f"/api/beers/{identity}", json={**data, "purchase_lead_days": 5}, headers=HEADERS).status_code == 200
+        saved = next(b for b in client.get("/api/beers").json() if b["id"] == identity)
+        assert saved["supplier"] == "Synthetic supplier"
+        assert saved["supply_type"] == "purchased"
+        assert saved["purchase_lead_days"] == 5
+        for invalid in ({"supply_type": "other"}, {"purchase_lead_days": -1}, {"purchase_lead_days": 366}):
+            assert client.post("/api/beers", json={**data, **invalid}, headers=HEADERS).status_code == 422
