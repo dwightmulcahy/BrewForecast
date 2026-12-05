@@ -158,6 +158,18 @@ jobs:
           BASE_URL: http://localhost:${{ env.PORT }}
           BREWFORECAST_TEST_USERNAME: ci
           BREWFORECAST_TEST_PASSWORD: ci-only-password
+      - name: Test frontend coverage checker
+        run: node --test tests/frontend_coverage.test.mjs
+      - name: Enforce frontend executed-source coverage
+        run: |
+          npm run build:web
+          node scripts/check_frontend_coverage.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: frontend-coverage
+          path: frontend-coverage/
+          retention-days: 14
       - name: Scan image for fixable high and critical vulnerabilities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:

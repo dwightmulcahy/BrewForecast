@@ -107,3 +107,7 @@ The worker checks for a verified daily UTC snapshot on startup and every 86400 s
 ### Annual seasonal demand
 
 An optional data-driven calendar-month model competes against rolling averages and weekday patterns on the same held-out observations. It requires two distinct completed year-months with at least 20 eligible days for every month of the year. Only completed historical months contribute; the current partial month and future data never enter historical predictions. The model uses the two most recent sufficiently observed years per month and is selected only on lower backtest MAE. History is capped at three years; if history is insufficient, the existing models remain available. Seasonality is based on actual recorded beer sales, not assumed tourist multipliers. Historical availability and receipt completeness remain important limitations. Seasonal stock projections follow calendar months, and do not yet combine weekday and annual effects.
+
+### Frontend coverage
+
+Chromium exercises operational workflows and records executed JavaScript source ranges. CI requires at least 91% non-whitespace executed-source character coverage for each shipped browser JavaScript module; missing modules count as zero and source mismatches fail. This metric is not equivalent to instrumented JavaScript line or branch coverage. The backend's separate line and branch thresholds remain unchanged. Run `npm run build:web`, `npm run test:smoke` against a running development container, and `node scripts/check_frontend_coverage.mjs` to reproduce the report.
