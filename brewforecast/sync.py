@@ -21,12 +21,19 @@ def api_timestamp(value):
     return datetime.fromisoformat(timestamp(value)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def normalize(resource, row):
+def normalize(resource, row, *, observed_at=None):
     key = "receipt_number" if resource == "receipts" else "id"
     identity = row.get(key)
     if not isinstance(identity, str) or not identity:
         raise LoyverseError("Missing POS record identifier")
-    updated = timestamp(row.get("updated_at"))
+    if resource == "categories":
+        # Categories have no modification timestamp. Order snapshots by observation time.
+        timestamp(row.get("created_at"))
+        if row.get("deleted_at") is not None:
+            timestamp(row["deleted_at"])
+        updated = observed_at
+    else:
+        updated = timestamp(row.get("updated_at"))
     if resource == "receipts":
         payload = {k: row.get(k) for k in (
             "receipt_number", "receipt_type", "refund_for", "store_id",
@@ -57,8 +64,8 @@ def synchronize(path, client, resource, *, now=None):
     upper = timestamp(upper_wire)
     with connection(path) as db:
         previous = db.execute("SELECT watermark FROM sync_state WHERE resource=?", (resource,)).fetchone()
-    filters = {"updated_at_max": upper_wire}
-    if previous:
+    filters = {} if resource == "categories" else {"updated_at_max": upper_wire}
+    if previous and resource != "categories":
         lower = datetime.fromisoformat(previous[0]) - timedelta(minutes=5)
         filters["updated_at_min"] = api_timestamp(lower.isoformat())
     if resource in {"items", "stores", "categories"}:
@@ -68,7 +75,7 @@ def synchronize(path, client, resource, *, now=None):
         db.execute("BEGIN IMMEDIATE")
         for page in client.pages(resource, **filters):
             for row in page:
-                identity, updated, payload = normalize(resource, row)
+                identity, updated, payload = normalize(resource, row, observed_at=upper)
                 if updated > upper:
                     raise LoyverseError("POS record exceeds synchronization upper bound")
                 db.execute("""INSERT INTO pos_records VALUES (?, ?, ?, ?)
