@@ -19,6 +19,9 @@ class Beer(BaseModel):
     safety_days: int = Field(default=7, ge=0, le=365)
     batch_yield_ml: int = Field(default=0, ge=0, le=100000000)
     active: bool = True
+    supply_type: Literal['house_brewed', 'purchased'] = 'house_brewed'
+    supplier: str = Field(default='', max_length=120)
+    purchase_lead_days: int = Field(default=7, ge=0, le=365)
 
 
 class Mapping(BaseModel):
@@ -56,8 +59,8 @@ def catalog_router(database):
         try:
             with connection(database) as db:
                 cursor = db.execute("""INSERT INTO beers
-                    (name, style, keg_ml, loss_bps, lead_days, safety_days, batch_yield_ml, active)
-                    VALUES (:name, :style, :keg_ml, :loss_bps, :lead_days, :safety_days, :batch_yield_ml, :active)""",
+                    (name, style, keg_ml, loss_bps, lead_days, safety_days, batch_yield_ml, active, supply_type, supplier, purchase_lead_days)
+                    VALUES (:name, :style, :keg_ml, :loss_bps, :lead_days, :safety_days, :batch_yield_ml, :active, :supply_type, :supplier, :purchase_lead_days)""",
                     beer.model_dump())
                 return {"id": cursor.lastrowid, **beer.model_dump()}
         except sqlite3.IntegrityError:
@@ -69,7 +72,8 @@ def catalog_router(database):
             with connection(database) as db:
                 cursor = db.execute("""UPDATE beers SET name=:name, style=:style,
                     keg_ml=:keg_ml, loss_bps=:loss_bps, lead_days=:lead_days,
-                    safety_days=:safety_days, batch_yield_ml=:batch_yield_ml, active=:active
+                    safety_days=:safety_days, batch_yield_ml=:batch_yield_ml, active=:active,
+                    supply_type=:supply_type, supplier=:supplier, purchase_lead_days=:purchase_lead_days
                     WHERE id=:id""", {"id": beer_id, **beer.model_dump()})
                 if not cursor.rowcount:
                     raise HTTPException(404, "Beer not found")
