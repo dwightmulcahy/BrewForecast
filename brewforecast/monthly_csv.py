@@ -25,7 +25,14 @@ def month_date(year, month):
     names = ("jan", "feb", "mar", "apr", "may", "jun",
              "jul", "aug", "sep", "oct", "nov", "dec")
     value = month.strip().lower()
-    number = int(value) if value.isdecimal() else names.index(value[:3]) + 1
+    full_names = ("january", "february", "march", "april", "may", "june",
+                  "july", "august", "september", "october", "november", "december")
+    if value.isdecimal():
+        number = int(value)
+    elif value in names:
+        number = names.index(value) + 1
+    else:
+        number = full_names.index(value) + 1
     return date(int(year), number, 1)
 
 
@@ -40,6 +47,13 @@ def parse_monthly_csv(request):
     if request.can_change_month.day != 1:
         raise ValueError("Can change date must be the first day of a month")
     raw = request.text.lstrip("\ufeff").strip()
+    if not raw:
+        raise ValueError("Missing CSV header")
+    lines = raw.splitlines()
+    if lines[0].strip().lower().startswith("monthly volumes & p&l"):
+        raw = "\n".join(lines[1:])
+    if not raw.strip():
+        raise ValueError("Missing CSV header")
     delimiter = "\t" if "\t" in raw.splitlines()[0] else ","
     reader = csv.reader(StringIO(raw), delimiter=delimiter, strict=True)
     try:
