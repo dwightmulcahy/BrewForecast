@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from brewforecast.db import connection
 from brewforecast.monthly_csv import CsvPreview, parse_monthly_csv
 from brewforecast.packaging import effective_packaging
+from brewforecast.historical_seasonality import historical_profiles
 
 TZ = ZoneInfo("America/Costa_Rica")
 
@@ -57,6 +58,15 @@ def monthly_history_router(database):
     def history():
         with connection(database) as db:
             return [summary(row) for row in db.execute("SELECT * FROM monthly_sales ORDER BY month")]
+
+    @router.get("/seasonality")
+    def seasonality(as_of: date | None = None):
+        today = datetime.now(TZ).date()
+        cutoff = as_of or today
+        if cutoff > today:
+            raise HTTPException(422, "Seasonality cutoff cannot be in the future")
+        with connection(database) as db:
+            return {"as_of": cutoff.isoformat(), "profiles": historical_profiles(db, cutoff)}
 
     @router.post("/preview")
     def preview(request: CsvPreview):
