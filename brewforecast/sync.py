@@ -1,6 +1,9 @@
 """Persist minimal POS records and advance a watermark only on success."""
 from datetime import datetime, timedelta, timezone
 import json
+import fcntl
+from pathlib import Path
+import tempfile
 
 from brewforecast.db import connection
 from brewforecast.loyverse import LoyverseError
@@ -60,6 +63,16 @@ def normalize(resource, row, *, observed_at=None):
 def synchronize(path, client, resource, *, now=None):
     if resource not in {"receipts", "items", "stores", "categories"}:
         raise ValueError("Unsupported POS resource")
+    # Serialize cooperating manual and scheduled syncs across processes.
+    # Keep the lock file inode stable: never unlink it.
+    path = Path(path).resolve()
+    lock_path = path.with_name(path.name + ".pos-sync.lock")
+    with lock_path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _synchronize(path, client, resource, now=now)
+
+
+def _synchronize(path, client, resource, *, now):
     upper_wire = api_timestamp((now or datetime.now(timezone.utc)).isoformat())
     upper = timestamp(upper_wire)
     with connection(path) as db:
@@ -71,20 +84,26 @@ def synchronize(path, client, resource, *, now=None):
     if resource in {"items", "stores", "categories"}:
         filters["show_deleted"] = "true"
     count = 0
-    with connection(path) as db:
-        db.execute("BEGIN IMMEDIATE")
+    # Stage only normalized, allowlisted data in an anonymous temporary file
+    # on the persistent volume, not the small container /tmp tmpfs.
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", dir=path.parent) as staged:
         for page in client.pages(resource, **filters):
             for row in page:
                 identity, updated, payload = normalize(resource, row, observed_at=upper)
                 if updated > upper:
                     raise LoyverseError("POS record exceeds synchronization upper bound")
-                db.execute("""INSERT INTO pos_records VALUES (?, ?, ?, ?)
-                    ON CONFLICT(resource, record_id) DO UPDATE SET
-                    updated_at=excluded.updated_at, payload=excluded.payload
-                    WHERE excluded.updated_at >= pos_records.updated_at""",
-                    (resource, identity, updated, payload))
+                staged.write(json.dumps((resource, identity, updated, payload)) + "\n")
                 count += 1
-        db.execute("""INSERT INTO sync_state VALUES (?, ?)
-            ON CONFLICT(resource) DO UPDATE SET watermark=MAX(watermark, excluded.watermark)""",
-            (resource, upper))
+        staged.seek(0)
+        # Only the local import holds the production write lock.
+        with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.executemany("""INSERT INTO pos_records VALUES (?, ?, ?, ?)
+                ON CONFLICT(resource, record_id) DO UPDATE SET
+                updated_at=excluded.updated_at, payload=excluded.payload
+                WHERE excluded.updated_at >= pos_records.updated_at""",
+                (json.loads(line) for line in staged))
+            db.execute("""INSERT INTO sync_state VALUES (?, ?)
+                ON CONFLICT(resource) DO UPDATE SET watermark=MAX(watermark, excluded.watermark)""",
+                (resource, upper))
     return count
