@@ -79,3 +79,39 @@ def test_unmapped_names_resolve_from_synced_pos_catalog(tmp_path):
             {"variant_id": "missing-name", "display_name": "missing-name"},
             {"variant_id": "named-variant", "display_name": "Synthetic Pale Ale · PA-01 · Pint"},
         ]
+
+def test_unit_quantities_are_converted_once_using_local_effective_date(tmp_path):
+    path = tmp_path / "db"
+    with TestClient(create_app(path)) as client:
+        assert client.post("/api/beers", json={"name":"Synthetic Unit Test"}, headers=HEADERS).status_code == 201
+        base = {"beer_id":1,"stock_type":"draft","kind":"count",
+                "occurred_at":"2026-01-03T00:00:00Z","note":"Synthetic count"}
+        def record(key, **changes):
+            data = {**base, "event_key":key, **changes}
+            return client.post("/api/inventory/events", json=data, headers=HEADERS)
+        assert record("sixtel", quantity="1.5", unit="sixtel").json()["volume_ml"] == 29337
+        assert record("bbl", quantity="0.5", unit="bbl").json()["volume_ml"] == 58674
+        assert record("liter", quantity="0.1234", unit="l").json()["volume_ml"] == 123
+        assert record("milliliter", quantity="10.5", unit="ml").json()["volume_ml"] == 11
+        assert record("waste", kind="waste", quantity="0.25", unit="sixtel").json()["volume_ml"] == -4890
+        assert record("negative-adjust", kind="adjustment", quantity="-0.5", unit="sixtel").json()["volume_ml"] == -9779
+        assert record("old-can", stock_type="can", quantity="12", unit="can",
+                      occurred_at="2026-08-01T03:00:00Z").json()["volume_ml"] == 5676
+        assert record("new-can", stock_type="can", quantity="12", unit="can",
+                      occurred_at="2026-08-01T07:00:00Z").json()["volume_ml"] == 4260
+        assert record("idempotent", quantity="1", unit="sixtel").json()["volume_ml"] == 19558
+        assert record("idempotent", quantity="1", unit="sixtel").status_code == 201
+        for key, changes in [
+            ("missing-unit", {"quantity":"1"}),
+            ("ambiguous", {"quantity":"1","unit":"sixtel","volume_ml":19558}),
+            ("bad-stock", {"stock_type":"can","quantity":"1","unit":"bbl"}),
+            ("bad-can", {"quantity":"1","unit":"can"}),
+            ("bad-count", {"quantity":"-1","unit":"sixtel"}),
+            ("negative-waste", {"kind":"waste","quantity":"-1","unit":"sixtel"}),
+            ("zero-waste", {"kind":"waste","quantity":"0","unit":"l"}),
+            ("zero-adjust", {"kind":"adjustment","quantity":"0","unit":"l"}),
+            ("huge", {"quantity":"1000","unit":"bbl"}),
+            ("bad-quantity", {"quantity":"NaN","unit":"sixtel"}),
+        ]:
+            assert record(key, **changes).status_code == 422, key
+        assert len(client.get("/api/inventory/events").json()) == 9

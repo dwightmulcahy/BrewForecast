@@ -1,5 +1,6 @@
 """Append-only physical inventory events and reproducible POS depletion."""
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 from typing import Literal
@@ -11,6 +12,7 @@ from brewforecast.db import connection
 from brewforecast.logging_config import event as log_event
 from brewforecast.sync import timestamp
 from brewforecast.loyverse import LoyverseError
+from brewforecast.packaging import effective_packaging
 
 
 class StockEvent(BaseModel):
@@ -19,22 +21,75 @@ class StockEvent(BaseModel):
     stock_type: Literal["draft", "can"]
     occurred_at: AwareDatetime
     kind: Literal["count", "packaged", "waste", "adjustment", "distribution"]
-    volume_ml: int = Field(ge=-100000000, le=100000000)
+    volume_ml: int | None = Field(default=None, ge=-100000000, le=100000000)
+    quantity: Decimal | None = None
+    unit: Literal["sixtel", "bbl", "l", "ml", "can"] | None = None
     note: str = Field(min_length=1, max_length=500)
 
     @model_validator(mode="after")
     def validate_event(self):
         if self.occurred_at > datetime.now(timezone.utc):
             raise ValueError("Inventory events cannot be in the future")
-        if self.kind == "count" and self.volume_ml < 0:
-            raise ValueError("Count cannot be negative")
-        if self.kind == "packaged" and self.volume_ml <= 0:
-            raise ValueError("Packaging must add stock")
-        if self.kind in ("waste", "distribution") and self.volume_ml >= 0:
-            raise ValueError("Removal must reduce stock")
-        if self.kind == "adjustment" and not self.volume_ml:
-            raise ValueError("Adjustment cannot be zero")
+        if self.volume_ml is not None:
+            if self.quantity is not None or self.unit is not None:
+                raise ValueError("Use either volume_ml or quantity/unit")
+            validate_signed_volume(self.kind, self.volume_ml)
+        else:
+            if self.quantity is None or self.unit is None:
+                raise ValueError("Quantity and unit are required")
+            if not self.quantity.is_finite() or abs(self.quantity) > Decimal("100000000"):
+                raise ValueError("Invalid inventory quantity")
+            if self.unit == "can" and self.stock_type != "can":
+                raise ValueError("Can units require packaged stock")
+            if self.unit in ("sixtel", "bbl") and self.stock_type != "draft":
+                raise ValueError("Keg units require draft stock")
+            if self.kind != "adjustment" and self.quantity < 0:
+                raise ValueError("Use positive quantities for counts, receipts, waste and distribution")
         return self
+
+
+def validate_signed_volume(kind, volume):
+    if not -100000000 <= volume <= 100000000:
+        raise ValueError("Inventory volume out of range")
+    if kind == "count" and volume < 0:
+        raise ValueError("Count cannot be negative")
+    if kind == "packaged" and volume <= 0:
+        raise ValueError("Packaging must add stock")
+    if kind in ("waste", "distribution") and volume >= 0:
+        raise ValueError("Removal must reduce stock")
+    if kind == "adjustment" and not volume:
+        raise ValueError("Adjustment cannot be zero")
+
+
+def canonical_volume_ml(db, event):
+    """Convert brewery-friendly quantities once, at the API boundary.
+
+    Stored inventory and all depletion forecasts remain integer milliliters.
+    Historical can configuration is chosen by the local Costa Rican event date.
+    """
+    if event.volume_ml is not None:
+        return event.volume_ml
+    factors = {
+        "sixtel": Decimal("19558"),
+        "bbl": Decimal("117347.765"),
+        "l": Decimal("1000"),
+        "ml": Decimal("1"),
+    }
+    if event.unit == "can":
+        local_date = event.occurred_at.astimezone(ZoneInfo("America/Costa_Rica")).date()
+        factor = Decimal(effective_packaging(db, local_date)["can_ml"])
+    else:
+        factor = factors[event.unit]
+    magnitude = int((abs(event.quantity) * factor).quantize(
+        Decimal("1"), rounding=ROUND_HALF_UP))
+    negative = event.kind in ("waste", "distribution") or (
+        event.kind == "adjustment" and event.quantity < 0)
+    volume = -magnitude if negative else magnitude
+    try:
+        validate_signed_volume(event.kind, volume)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    return volume
 
 
 def inventory_snapshot(db):
@@ -148,10 +203,11 @@ def inventory_router(database):
 
     @router.post("/events", status_code=201)
     def add_event(event: StockEvent):
-        values = event.model_dump()
+        values = event.model_dump(exclude={"quantity", "unit"})
         values["occurred_at"] = timestamp(event.occurred_at.isoformat())
         with connection(database) as db:
             db.execute("BEGIN IMMEDIATE")
+            values["volume_ml"] = canonical_volume_ml(db, event)
             existing = db.execute("SELECT * FROM stock_events WHERE event_key=?", (event.event_key,)).fetchone()
             if existing:
                 if all(existing[k] == v for k, v in values.items()):
