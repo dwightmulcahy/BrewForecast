@@ -4,8 +4,43 @@ import time
 import httpx
 
 
+# Never copy arbitrary server-supplied error text or unknown error codes into logs.
+SAFE_CODES = frozenset({"INVALID_VALUE", "INVALID_PARAMETER", "UNAUTHORIZED",
+                        "FORBIDDEN", "NOT_FOUND", "RATE_LIMIT_EXCEEDED",
+                        "SUBSCRIPTION_REQUIRED", "INTERNAL_SERVER_ERROR"})
+
+
 class LoyverseError(RuntimeError):
-    pass
+    def __init__(self, message, *, status=None, code=None, reason="invalid_data"):
+        super().__init__(message)
+        self.status = status
+        self.code = code if isinstance(code, str) and code in SAFE_CODES else None
+        self.reason = reason
+
+    def diagnostic_fields(self):
+        fields = {"error_reason": self.reason}
+        if self.status is not None:
+            fields["status"] = self.status
+        if self.code is not None:
+            fields["error_code"] = self.code
+        return fields
+
+
+def response_error(response, *, exhausted=False):
+    code = None
+    try:
+        body = response.json()
+        errors = body.get("errors") if isinstance(body, dict) else None
+        if isinstance(errors, list):
+            code = next((e["code"] for e in errors if isinstance(e, dict)
+                         and isinstance(e.get("code"), str) and e["code"] in SAFE_CODES), None)
+    except ValueError:
+        pass
+    reason = {400: "invalid_request", 401: "authentication_failed",
+              402: "subscription_required", 403: "permission_denied",
+              429: "rate_limited"}.get(response.status_code, "http_error")
+    return LoyverseError("Loyverse retries exhausted" if exhausted else f"Loyverse HTTP {response.status_code}",
+                         status=response.status_code, code=code, reason=reason)
 
 
 class LoyverseClient:
@@ -32,20 +67,20 @@ class LoyverseClient:
                 response = self.http.get(resource, params=params)
             except httpx.TransportError:
                 if attempt == 3:
-                    raise LoyverseError("Loyverse connection failed") from None
+                    raise LoyverseError("Loyverse connection failed", reason="transport_failure") from None
             else:
                 if response.status_code == 200:
                     try:
                         data = response.json()
                     except ValueError:
-                        raise LoyverseError("Invalid Loyverse JSON") from None
+                        raise LoyverseError("Invalid Loyverse JSON", status=200, reason="invalid_json") from None
                     if not isinstance(data, dict):
-                        raise LoyverseError("Invalid Loyverse response")
+                        raise LoyverseError("Invalid Loyverse response", status=200, reason="invalid_response")
                     return data
                 if response.status_code != 429 and not 500 <= response.status_code <= 599:
-                    raise LoyverseError(f"Loyverse HTTP {response.status_code}")
+                    raise response_error(response)
                 if attempt == 3:
-                    raise LoyverseError("Loyverse retries exhausted")
+                    raise response_error(response, exhausted=True)
                 retry = response.headers.get("Retry-After", "")
                 if retry.isdecimal():
                     delay = max(delay, min(int(retry), 60))
