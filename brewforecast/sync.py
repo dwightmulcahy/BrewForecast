@@ -16,6 +16,11 @@ def timestamp(value):
         raise LoyverseError("Invalid POS timestamp") from None
 
 
+def api_timestamp(value):
+    """Loyverse requires exactly three fractional digits and a UTC Z suffix."""
+    return datetime.fromisoformat(timestamp(value)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
 def normalize(resource, row):
     key = "receipt_number" if resource == "receipts" else "id"
     identity = row.get(key)
@@ -48,13 +53,14 @@ def normalize(resource, row):
 def synchronize(path, client, resource, *, now=None):
     if resource not in {"receipts", "items", "stores", "categories"}:
         raise ValueError("Unsupported POS resource")
-    upper = timestamp((now or datetime.now(timezone.utc)).isoformat())
+    upper_wire = api_timestamp((now or datetime.now(timezone.utc)).isoformat())
+    upper = timestamp(upper_wire)
     with connection(path) as db:
         previous = db.execute("SELECT watermark FROM sync_state WHERE resource=?", (resource,)).fetchone()
-    filters = {"updated_at_max": upper}
+    filters = {"updated_at_max": upper_wire}
     if previous:
         lower = datetime.fromisoformat(previous[0]) - timedelta(minutes=5)
-        filters["updated_at_min"] = timestamp(lower.isoformat())
+        filters["updated_at_min"] = api_timestamp(lower.isoformat())
     if resource in {"items", "stores", "categories"}:
         filters["show_deleted"] = "true"
     count = 0
