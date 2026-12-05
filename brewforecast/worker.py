@@ -8,6 +8,7 @@ from threading import Event
 import time
 
 from brewforecast.db import initialize
+from brewforecast.worker_status import WorkerStatus, status_path
 from brewforecast.automatic_backup import run_backup
 from brewforecast.sync_cli import main as sync
 from brewforecast.notifications import main as notify
@@ -22,7 +23,7 @@ def interval(env, key, default):
     return value
 
 
-def run(stop, env=os.environ, clock=time.monotonic, sync_job=sync, email_job=notify, backup_job=run_backup):
+def run(stop, env=os.environ, clock=time.monotonic, sync_job=sync, email_job=notify, backup_job=run_backup, status=None):
     jobs = []
     if env.get("LOYVERSE_API_TOKEN"):
         jobs.append(("POS sync", interval(env,"BREWFORECAST_SYNC_SECONDS",900), sync_job))
@@ -30,6 +31,8 @@ def run(stop, env=os.environ, clock=time.monotonic, sync_job=sync, email_job=not
         jobs.append(("Email alerts", interval(env,"BREWFORECAST_EMAIL_SECONDS",3600), email_job))
     if env.get("BREWFORECAST_BACKUP_ENABLED", "1") == "1":
         jobs.append(("Database backup", interval(env,"BREWFORECAST_BACKUP_SECONDS",86400), lambda: backup_job(env)))
+    if status is not None:
+        status.configure(jobs)
     due = [clock()] * len(jobs)
     while not stop.is_set():
         for i, (label, seconds, job) in enumerate(jobs):
@@ -37,13 +40,21 @@ def run(stop, env=os.environ, clock=time.monotonic, sync_job=sync, email_job=not
                 break
             if clock() >= due[i]:
                 started = clock()
+                if status is not None:
+                    status.start(label)
+                failure = None
                 try:
                     job()
                     event("job_result", job=label, outcome="success", duration_ms=round((clock()-started)*1000,2))
                 except Exception as error:
+                    failure = error
                     event("job_result", logging.ERROR, job=label, outcome="failed", error_type=type(error).__name__, duration_ms=round((clock()-started)*1000,2))
+                if status is not None:
+                    status.finish(label, round((clock()-started)*1000,2), failure)
                 due[i] = clock() + seconds
         if not stop.is_set():
+            if status is not None:
+                status.publish()
             stop.wait(max(0.1, min(60, min(due, default=clock()+60)-clock())))
 
 
@@ -62,9 +73,11 @@ def main():
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: stop.set())
         event("worker_start")
+        status = WorkerStatus(status_path(database))
         try:
-            run(stop)
+            run(stop, status=status)
         finally:
+            status.stop()
             event("worker_stop")
 
 

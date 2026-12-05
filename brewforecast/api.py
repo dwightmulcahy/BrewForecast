@@ -21,6 +21,7 @@ from brewforecast.forecast import forecast_router
 from brewforecast.production import production_router
 from brewforecast.monthly_history import monthly_history_router
 from brewforecast.packaging import packaging_router
+from brewforecast.worker_status import read_status
 
 
 def create_app(database=None, *, public=None, credentials=None):
@@ -111,6 +112,10 @@ def create_app(database=None, *, public=None, credentials=None):
         except sqlite3.Error:
             raise HTTPException(status_code=503, detail="Database unavailable") from None
         return {"status": "ok"}
+
+    @app.get("/api/worker/status")
+    def worker_status():
+        return read_status(database)
 
     @app.get("/api/about")
     def about():
