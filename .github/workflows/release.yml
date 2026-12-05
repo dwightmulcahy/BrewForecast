@@ -5,8 +5,8 @@ on:
     tags: ["v*.*.*"]
 
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false   # never abort a half-published release
+  group: release-publication
+  cancel-in-progress: false   # serialize alias publication across version tags
 
 permissions:
   contents: read
@@ -45,38 +45,10 @@ jobs:
           DOCKERHUB_TOKEN_SET: ${{ secrets.DOCKERHUB_TOKEN != '' }}
         run: bash scripts/choose_registry.sh
       - id: meta
+        name: Validate version and select release aliases
         run: |
-          set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          [[ "$GITHUB_REF_NAME" == *-* ]] && pre=true || pre=false
-          echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
-          latest_version="$({
-            git tag --list |
-              sed -nE 's/^v?([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' |
-              sort -V |
-              tail -n 1
-          })"
-          stable_versions="$(git tag --list | sed -nE 's/^v?([0-9]+\.[0-9]+\.[0-9]+)$/\1/p')"
-          major="${version%%.*}"
-          minor="${version%.*}"
-          highest_major="$(printf '%s\n' "$stable_versions" | awk -F. -v m="$major" '$1==m' | sort -V | tail -n 1)"
-          highest_minor="$(printf '%s\n' "$stable_versions" | awk -F. -v m="$major" -v n="${minor#*.}" '$1==m && $2==n' | sort -V | tail -n 1)"
-          if [[ "$pre" == "false" && "$version" == "$highest_major" ]]; then
-            echo "publish_major=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish_major=false" >> "$GITHUB_OUTPUT"
-          fi
-          if [[ "$pre" == "false" && "$version" == "$highest_minor" ]]; then
-            echo "publish_minor=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish_minor=false" >> "$GITHUB_OUTPUT"
-          fi
-          if [[ "$pre" == "false" && "$version" == "$latest_version" ]]; then
-            echo "is_latest=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "is_latest=false" >> "$GITHUB_OUTPUT"
-          fi
+          git fetch --tags origin
+          python3 scripts/release_policy.py "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
 
   validate:
     name: Full validation suite
@@ -177,11 +149,14 @@ jobs:
           name: release-assets
           path: out
       - name: Generate conventional release notes
+        env:
+          RELEASE_IMAGE: ${{ needs.verify.outputs.image }}
+          PROJECT_NAME: ${{ github.event.repository.name }}
         run: >-
           python scripts/generate_release_notes.py
-          --tag "${{ github.ref_name }}"
-          --project-name "${{ github.event.repository.name }}"
-          --image "${{ needs.verify.outputs.image }}"
+          --tag "$GITHUB_REF_NAME"
+          --project-name "$PROJECT_NAME"
+          --image "$RELEASE_IMAGE"
           --output release-notes.md
       - name: Create or update release (idempotent on rerun)
         env:
