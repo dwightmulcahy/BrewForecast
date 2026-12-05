@@ -244,6 +244,22 @@ def project_profile(stock, model, lead, safety, today, receipts=()):
     return project_combined(stock, profile, lead, safety, today, receipts)
 
 
+def channel_forecast(db, beer, channel, volumes, first, today, tz, monthly_rows):
+    """Independent observed demand, not a separate physical stock balance."""
+    if not volumes:
+        return {"status": "no_observed_sales", "forecast": None}
+    stock_type = "can" if channel == "can" else "draft"
+    start = max(first or today, min(volumes), today - timedelta(days=90))
+    dates = []
+    values, excluded = eligible_days(db, beer["id"], stock_type, volumes, start, today, tz, dates=dates)
+    historical_channel = {"draft": "taproom", "distribution": "distribution_keg"}.get(channel)
+    model = select_model(values, dates, today, monthly_rows=monthly_rows,
+                         historical_channel=historical_channel)
+    return {"status": "estimated" if model else "insufficient_history",
+            "forecast": model, "excluded_stockout_days": excluded,
+            "observed_volume_ml": sum(values)}
+
+
 def forecasts(db, *, now=None, tz=None):
     now = now or datetime.now(timezone.utc)
     tz = tz or ZoneInfo(os.environ.get("TZ", "America/Costa_Rica"))
@@ -266,10 +282,13 @@ def forecasts(db, *, now=None, tz=None):
         stock_type = state["stock_type"]
         channels = ("can",) if stock_type == "can" else ("draft", "distribution")
         combined = defaultdict(float)
+        channel_models = {}
         for channel in channels:
             factor = 10000 / (10000 - beer["loss_bps"]) if channel == "draft" else 1
-            for day, volume in sales[(beer["id"], channel)].items():
-                combined[day] += volume * factor
+            volumes = {day: volume * factor for day, volume in sales[(beer["id"], channel)].items()}
+            channel_models[channel] = channel_forecast(db, beer, channel, volumes, first, today, tz, monthly_rows)
+            for day, volume in volumes.items():
+                combined[day] += volume
         # Avoid counting pre-introduction zeros as demand.
         start = max(first or today, min(combined, default=today), today - timedelta(days=90))
         dates = []
@@ -288,7 +307,7 @@ def forecasts(db, *, now=None, tz=None):
         row = {"beer_id": beer["id"], "name": beer["name"], "stock_type": stock_type,
                "stock_ml": state["volume_ml"], "keg_ml": beer["keg_ml"],
                "excluded_stockout_days": excluded, "history_quality": "partial",
-               "forecast": model, "status": "insufficient_history"}
+               "forecast": model, "channel_forecasts": channel_models, "status": "insufficient_history"}
         if model:
             if model["month_weekday_profile_ml"] is not None:
                 row.update(project_profile(state["volume_ml"], model, beer["lead_days"], beer["safety_days"], today))
