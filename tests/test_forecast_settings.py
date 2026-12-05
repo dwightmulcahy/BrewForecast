@@ -9,6 +9,10 @@ def test_settings_migrate_and_persist(tmp_path):
     path = tmp_path / "db"
     initialize(path)
     with connection(path) as db:
+        # Rebuild a genuinely pre-v11 beers table before replaying migrations.
+        db.execute("ALTER TABLE beers DROP COLUMN purchase_lead_days")
+        db.execute("ALTER TABLE beers DROP COLUMN supplier")
+        db.execute("ALTER TABLE beers DROP COLUMN supply_type")
         db.execute("DROP TABLE forecast_settings")
         db.execute("PRAGMA user_version=9")
     initialize(path)
