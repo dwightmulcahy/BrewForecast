@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from brewforecast.db import connection
 from brewforecast.monthly_csv import CsvPreview, parse_monthly_csv
+from brewforecast.packaging import effective_packaging
 
 TZ = ZoneInfo("America/Costa_Rica")
 
@@ -68,12 +69,15 @@ def monthly_history_router(database):
             db.execute("BEGIN")
             for row in batch.rows:
                 values = row.model_dump(mode="json")
+                if request.use_saved_packaging:
+                    setting = effective_packaging(db, row.month)
+                    values.update({key: setting[key] for key in ("pint_ml", "keg_ml", "can_ml")})
                 existing = db.execute("SELECT * FROM monthly_sales WHERE month=?", (values["month"],)).fetchone()
                 status = "new" if existing is None else (
                     "conflict" if any(existing[key] != value for key, value in values.items()) else "unchanged")
                 rows.append({**summary(values), "status": status})
         return {"rows": rows, "importable": all(row["status"] != "conflict" for row in rows),
-                "import_payload": batch.model_dump(mode="json")}
+                "import_payload": {"rows": [{key: row[key] for key in MonthlySale.model_fields} for row in rows]}}
 
     @router.post("/import")
     def import_months(request: MonthlyImport):
