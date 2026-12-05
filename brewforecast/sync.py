@@ -55,7 +55,7 @@ def synchronize(path, client, resource, *, now=None):
     if previous:
         lower = datetime.fromisoformat(previous[0]) - timedelta(minutes=5)
         filters["updated_at_min"] = timestamp(lower.isoformat())
-    if resource == "items":
+    if resource in {"items", "stores", "categories"}:
         filters["show_deleted"] = "true"
     count = 0
     with connection(path) as db:
@@ -63,6 +63,8 @@ def synchronize(path, client, resource, *, now=None):
         for page in client.pages(resource, **filters):
             for row in page:
                 identity, updated, payload = normalize(resource, row)
+                if updated > upper:
+                    raise LoyverseError("POS record exceeds synchronization upper bound")
                 db.execute("""INSERT INTO pos_records VALUES (?, ?, ?, ?)
                     ON CONFLICT(resource, record_id) DO UPDATE SET
                     updated_at=excluded.updated_at, payload=excluded.payload
