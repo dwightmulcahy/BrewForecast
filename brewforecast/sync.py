@@ -4,6 +4,9 @@ import json
 import fcntl
 from pathlib import Path
 import tempfile
+import time
+
+from brewforecast.logging_config import event
 
 from brewforecast.db import connection
 from brewforecast.loyverse import LoyverseError
@@ -84,17 +87,24 @@ def _synchronize(path, client, resource, *, now):
     if resource in {"items", "stores", "categories"}:
         filters["show_deleted"] = "true"
     count = 0
+    started = time.monotonic()
+    mode = "snapshot" if resource == "categories" else "incremental" if previous else "initial"
+    event("sync_progress", resource=resource, outcome="started", mode=mode, records=0)
     # Stage only normalized, allowlisted data in an anonymous temporary file
     # on the persistent volume, not the small container /tmp tmpfs.
     with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", dir=path.parent) as staged:
-        for page in client.pages(resource, **filters):
+        for page_number, page in enumerate(client.pages(resource, **filters), 1):
             for row in page:
                 identity, updated, payload = normalize(resource, row, observed_at=upper)
                 if updated > upper:
                     raise LoyverseError("POS record exceeds synchronization upper bound")
                 staged.write(json.dumps((resource, identity, updated, payload)) + "\n")
                 count += 1
+            event("sync_progress", resource=resource, outcome="staged", mode=mode,
+                  page=page_number, page_records=len(page), records=count,
+                  duration_ms=round((time.monotonic()-started)*1000, 2))
         staged.seek(0)
+        event("sync_progress", resource=resource, outcome="committing", mode=mode, records=count)
         # Only the local import holds the production write lock.
         with connection(path) as db:
             db.execute("BEGIN IMMEDIATE")
