@@ -70,9 +70,10 @@ test('operations dashboard supports beer setup and physical stock counts', async
   await expect(page.getByText(name,{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Inventory',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Record inventory event'})).toBeVisible();
-  await page.getByLabel('Beer',{exact:true}).selectOption({label:name});
-  await page.getByLabel('Quantity',{exact:true}).fill('1');
-  await page.getByLabel('Reason / reference').fill('Smoke test opening count');
+  const inventoryForm=page.locator('form').first();
+  await inventoryForm.getByLabel('Beer',{exact:true}).selectOption({label:name});
+  await inventoryForm.getByLabel('Quantity',{exact:true}).fill('1');
+  await inventoryForm.getByLabel('Reason / reference').fill('Smoke test opening count');
   await page.getByRole('button',{name:'Record event'}).click();
   await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
   await expect(page.getByRole('cell',{name:'1.00',exact:true})).toBeVisible();
@@ -119,16 +120,17 @@ test('inventory shows POS catalog names and links to product mapping', async ({p
 test('inventory event unit picker previews sixtels, barrels and effective-dated cans', async ({page}) => {
   await page.goto('/');
   await page.getByRole('button',{name:'Inventory',exact:true}).click();
-  await page.getByLabel('Quantity',{exact:true}).fill('0.5');
+  const entry=page.locator('form').first();
+  await entry.getByLabel('Quantity',{exact:true}).fill('0.5');
   await expect(page.getByText('Equivalent inventory volume: 9,779 mL (stored internally)')).toBeVisible();
-  await page.getByLabel('Unit',{exact:true}).selectOption('bbl');
+  await entry.getByLabel('Unit',{exact:true}).selectOption('bbl');
   await expect(page.getByText('Equivalent inventory volume: 58,674 mL (stored internally)')).toBeVisible();
-  await page.getByLabel('Stock type',{exact:true}).selectOption('can');
-  await expect(page.getByLabel('Unit',{exact:true})).toHaveValue('can');
-  await page.getByLabel('Quantity',{exact:true}).fill('12');
-  await page.getByLabel('Local date/time').fill('2026-09-02T12:00');
+  await entry.getByLabel('Stock type',{exact:true}).selectOption('can');
+  await expect(entry.getByLabel('Unit',{exact:true})).toHaveValue('can');
+  await entry.getByLabel('Quantity',{exact:true}).fill('12');
+  await entry.getByLabel('Local date/time').fill('2026-09-02T12:00');
   await expect(page.getByText('Equivalent inventory volume: 4,260 mL (stored internally)')).toBeVisible();
-  await page.getByLabel('Local date/time').fill('2026-07-02T12:00');
+  await entry.getByLabel('Local date/time').fill('2026-07-02T12:00');
   await expect(page.getByText('Equivalent inventory volume: 5,676 mL (stored internally)')).toBeVisible();
 });
 
@@ -154,18 +156,24 @@ test('manual inventory events can be edited, soft deleted and restored', async (
   await expect(detail).toHaveAttribute('open','');
   await detail.getByLabel('Quantity',{exact:true}).fill('1');
   await detail.getByLabel('Unit',{exact:true}).selectOption('sixtel');
-  page.once('dialog',dialog=>dialog.accept());
-  await detail.getByRole('button',{name:'Save changes'}).click();
+  await Promise.all([
+    page.waitForEvent('dialog').then(dialog=>dialog.accept()),
+    detail.getByRole('button',{name:'Save changes'}).click(),
+  ]);
   await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
   row=page.locator('table').last().getByRole('row').filter({hasText:name});
   await expect(row).toContainText('19.56 L');
-  page.once('dialog',dialog=>dialog.accept());
-  await row.getByRole('button',{name:/Delete inventory event #/}).click();
+  await Promise.all([
+    page.waitForEvent('dialog').then(dialog=>dialog.accept()),
+    row.getByRole('button',{name:/Delete inventory event #/}).click(),
+  ]);
   await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
   row=page.locator('table').last().getByRole('row').filter({hasText:name});
   await expect(row).toContainText('(deleted)');
-  page.once('dialog',dialog=>dialog.accept());
-  await row.getByRole('button',{name:/Restore inventory event #/}).click();
+  await Promise.all([
+    page.waitForEvent('dialog').then(dialog=>dialog.accept()),
+    row.getByRole('button',{name:/Restore inventory event #/}).click(),
+  ]);
   await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
   row=page.locator('table').last().getByRole('row').filter({hasText:name});
   await expect(row).not.toContainText('(deleted)');
