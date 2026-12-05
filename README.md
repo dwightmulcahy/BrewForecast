@@ -111,3 +111,7 @@ An optional data-driven calendar-month model competes against rolling averages a
 ### Frontend coverage
 
 Chromium exercises operational workflows and records executed JavaScript source ranges. CI requires at least 91% non-whitespace executed-source character coverage for each shipped browser JavaScript module; missing modules count as zero and source mismatches fail. This metric is not equivalent to instrumented JavaScript line or branch coverage. The backend's separate line and branch thresholds remain unchanged. Run `npm run build:web`, `npm run test:smoke` against a running development container, and `node scripts/check_frontend_coverage.mjs` to reproduce the report.
+
+### Historical sales diagnostics
+
+GET /api/pos/history (authenticated) and the forecast response expose aggregate receipt counts, observed date bounds, receipt-free gaps of at least seven complete calendar days, trailing receipt-free days, and watermark freshness. Dates use the brewery's Costa Rica timezone by default. Completeness remains explicitly unverified: gaps may be real closures, and a successful API import cannot independently prove that historical POS records are complete. Compare against Loyverse Back Office reports before trusting long-range forecasts. No customer identities or raw receipts are returned.
