@@ -15,6 +15,7 @@ class CsvPreview(BaseModel):
     old_can_ml: int = Field(gt=0, le=10000, strict=True)
     new_can_ml: int = Field(gt=0, le=10000, strict=True)
     can_change_month: date
+    use_saved_packaging: bool = False
 
 
 def header(value):
