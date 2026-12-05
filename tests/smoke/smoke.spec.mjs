@@ -71,7 +71,7 @@ test('operations dashboard supports beer setup and physical stock counts', async
   await page.getByRole('button',{name:'Inventory',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Record inventory event'})).toBeVisible();
   await page.getByLabel('Beer',{exact:true}).selectOption({label:name});
-  await page.getByLabel('Quantity (mL)').fill('19558');
+  await page.getByLabel('Quantity',{exact:true}).fill('1');
   await page.getByLabel('Reason / reference').fill('Smoke test opening count');
   await page.getByRole('button',{name:'Record event'}).click();
   await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
@@ -114,4 +114,20 @@ test('inventory shows POS catalog names and links to product mapping', async ({p
   await expect(page.getByText('Unmapped products',{exact:false})).toBeVisible();
   await page.getByRole('button',{name:'Map Synthetic Ale · Draft'}).click();
   await expect(page.getByRole('heading',{name:'Loyverse product mappings'})).toBeVisible();
+});
+
+test('inventory event unit picker previews sixtels, barrels and effective-dated cans', async ({page}) => {
+  await page.goto('/');
+  await page.getByRole('button',{name:'Inventory',exact:true}).click();
+  await page.getByLabel('Quantity',{exact:true}).fill('0.5');
+  await expect(page.getByText('Equivalent inventory volume: 9,779 mL (stored internally)')).toBeVisible();
+  await page.getByLabel('Unit',{exact:true}).selectOption('bbl');
+  await expect(page.getByText('Equivalent inventory volume: 58,674 mL (stored internally)')).toBeVisible();
+  await page.getByLabel('Stock type',{exact:true}).selectOption('can');
+  await expect(page.getByLabel('Unit',{exact:true})).toHaveValue('can');
+  await page.getByLabel('Quantity',{exact:true}).fill('12');
+  await page.getByLabel('Local date/time').fill('2026-09-02T12:00');
+  await expect(page.getByText('Equivalent inventory volume: 4,260 mL (stored internally)')).toBeVisible();
+  await page.getByLabel('Local date/time').fill('2026-07-02T12:00');
+  await expect(page.getByText('Equivalent inventory volume: 5,676 mL (stored internally)')).toBeVisible();
 });

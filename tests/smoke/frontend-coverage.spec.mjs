@@ -24,6 +24,7 @@ test('dashboard coverage across operational workflows', async ({page}) => {
     if(path==='beers') data=beers;
     if(path==='inventory') data={stocks:[{...beer,stock_type:'draft',volume_ml:19558,counted_at:'2026-12-01'}],unmapped_variants:['v']};
     if(path==='inventory/events') data=[{beer_id:1,stock_type:'draft',kind:'count',volume_ml:19558,note:'test',occurred_at:'2026-12-01'}];
+    if(path==='history/packaging') data=[{effective_month:'0001-01-01',pint_ml:473,keg_ml:19558,can_ml:473},{effective_month:'2026-08-01',pint_ml:473,keg_ml:19558,can_ml:355}];
     if(path==='pos/variants') data=variants;
     if(path==='production/equipment') data=equipment;
     if(path==='production/batches') data=batches;
@@ -49,7 +50,7 @@ test('dashboard coverage across operational workflows', async ({page}) => {
   await tab('Inventory','Inventory');
   const inv=page.locator('form');
   await inv.getByLabel('Event',{exact:true}).selectOption('waste');
-  await inv.getByLabel('Quantity (mL)').fill('100');
+  await inv.getByLabel('Quantity',{exact:true}).fill('0.1');
   await inv.getByLabel('Reason / reference').fill('test');
   fail=true;
   await inv.getByRole('button',{name:'Record event'}).click();
@@ -58,7 +59,9 @@ test('dashboard coverage across operational workflows', async ({page}) => {
   await inv.getByRole('button',{name:'Record event'}).click();
   await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
   expect(writes.at(-1).body.event_key).toBe(first.event_key);
-  expect(first.volume_ml).toBe(-100);
+  expect(first.quantity).toBe('0.1');
+  expect(first.unit).toBe('sixtel');
+  expect(first.kind).toBe('waste');
   await tab('POS mappings','Loyverse product mappings');
   await page.getByLabel('Beer',{exact:true}).selectOption('1');
   await page.getByRole('button',{name:'Save mapping'}).click();

@@ -118,7 +118,7 @@ async function forecasts() {
 }
 
 async function inventory() {
-  const [data, beers, events] = await Promise.all([api('inventory'),api('beers'),api('inventory/events')]);
+  const [data, beers, events, packaging] = await Promise.all([api('inventory'),api('beers'),api('inventory/events'),api('history/packaging')]);
   const choices = beers.map(b => [b.id,b.name]);
   let pendingKey = null;
   let pendingPayload = null;
@@ -126,15 +126,17 @@ async function inventory() {
     field('Beer','beer_id','select',choices[0]?.[0],choices),
     field('Stock type','stock_type','select','draft',stockChoices),
     field('Event','kind','select','count',[['count','Physical count'],['packaged','Packaged'],['waste','Waste'],['adjustment','Adjustment'],['distribution','Distribution (not in POS)']]),
-    field('Quantity (mL)','volume_ml','number','0'),
+    field('Quantity','quantity','number','0'),
+    field('Unit','unit','select','sixtel',[['sixtel','Sixtels'],['bbl','US beer barrels (bbl)'],['l','Liters'],['ml','Milliliters']]),
     field('Local date/time','occurred_at','datetime-local', new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16)),
     field('Reason / reference','note'),
   ],'Record event', f => {
     if (!f.beer_id.value) throw new Error('Add a beer first.');
-    let volume = Number(f.volume_ml.value);
-    if (['waste','distribution'].includes(f.kind.value)) volume = -Math.abs(volume);
+    const amount = f.quantity.value;
+    if (amount === '' || !Number.isFinite(Number(amount))) throw new Error('Enter a valid quantity.');
     const payload = {beer_id:Number(f.beer_id.value),stock_type:f.stock_type.value,
-      kind:f.kind.value,volume_ml:volume,occurred_at:new Date(f.occurred_at.value).toISOString(),note:f.note.value};
+      kind:f.kind.value,quantity:amount,unit:f.unit.value,
+      occurred_at:new Date(f.occurred_at.value).toISOString(),note:f.note.value};
     const signature = JSON.stringify(payload);
     if (signature !== pendingPayload) {
       pendingKey = Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8,'0')).join('');
@@ -142,6 +144,50 @@ async function inventory() {
     }
     return api('inventory/events','POST',{event_key:pendingKey,...payload});
   });
+  const draftUnits = [['sixtel','Sixtels'],['bbl','US beer barrels (bbl)'],['l','Liters'],['ml','Milliliters']];
+  const canUnits = [['can','Cans'],['l','Liters'],['ml','Milliliters']];
+  const input = editor.elements.quantity;
+  const unitInput = editor.elements.unit;
+  const stockInput = editor.elements.stock_type;
+  const estimate = text('p','Equivalent inventory volume: 0 mL');
+  input.step = 'any';
+  const updateUnits = () => {
+    const choices = stockInput.value === 'can' ? canUnits : draftUnits;
+    const previous = unitInput.value;
+    unitInput.replaceChildren(...choices.map(([value,label]) => el('option',{value,textContent:label})));
+    if (choices.some(([value]) => value === previous)) unitInput.value = previous;
+    updateEstimate();
+  };
+  const canVolume = () => {
+    const date = new Date(editor.elements.occurred_at.value);
+    if (!Number.isFinite(date.getTime())) return null;
+    const parts = new Intl.DateTimeFormat('en-US',{
+      timeZone:'America/Costa_Rica',year:'numeric',month:'2-digit'
+    }).formatToParts(date);
+    const year = parts.find(p=>p.type==='year')?.value;
+    const month = parts.find(p=>p.type==='month')?.value;
+    const key = year+'-'+month+'-01';
+    const setting = [...packaging].filter(p=>p.effective_month<=key)
+      .sort((a,b)=>a.effective_month.localeCompare(b.effective_month)).at(-1);
+    return setting?.can_ml ?? null;
+  };
+  function updateEstimate() {
+    const value = Number(input.value);
+    const factor = {sixtel:19558,bbl:117347.765,l:1000,ml:1,can:canVolume()}[unitInput.value];
+    if (!Number.isFinite(value) || factor == null) {
+      estimate.textContent = 'Enter a valid quantity and date for conversion.';
+      return;
+    }
+    let converted = Math.round(Math.abs(value)*factor);
+    if (['waste','distribution'].includes(editor.elements.kind.value) ||
+        (editor.elements.kind.value==='adjustment' && value<0)) converted = -converted;
+    estimate.textContent = 'Equivalent inventory volume: '+converted.toLocaleString()+' mL (stored internally)';
+  }
+  stockInput.addEventListener('change',updateUnits);
+  for(const key of ['quantity','unit','kind','occurred_at'])
+    editor.elements[key].addEventListener('input',updateEstimate);
+  editor.append(estimate);
+  updateUnits();
   return [text('h2','Inventory'),text('p','Counts are physical baselines. Enter distribution only if it is not recorded in the POS.'),
     table(['Beer','Stock','Volume','Sixtel equivalents','Counted at'],data.stocks.map(s=>[s.name,s.stock_type,liters(s.volume_ml),s.stock_type==='draft'&&s.volume_ml!=null?(s.volume_ml/s.keg_ml).toFixed(2):null,s.counted_at])),
     data.unmapped_variants.length ? el('section',{className:'warning'},
