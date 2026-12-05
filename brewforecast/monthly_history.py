@@ -1,11 +1,13 @@
 """Brewery-wide historical sales; never writes POS or physical inventory."""
+import csv
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from brewforecast.db import connection
+from brewforecast.monthly_csv import CsvPreview, parse_monthly_csv
 
 TZ = ZoneInfo("America/Costa_Rica")
 
@@ -54,6 +56,24 @@ def monthly_history_router(database):
     def history():
         with connection(database) as db:
             return [summary(row) for row in db.execute("SELECT * FROM monthly_sales ORDER BY month")]
+
+    @router.post("/preview")
+    def preview(request: CsvPreview):
+        try:
+            batch = MonthlyImport.model_validate({"rows": parse_monthly_csv(request)})
+        except (ValueError, csv.Error, ValidationError):
+            raise HTTPException(422, "Invalid monthly CSV; check columns, counts, dates and duplicate months") from None
+        rows = []
+        with connection(database) as db:
+            db.execute("BEGIN")
+            for row in batch.rows:
+                values = row.model_dump(mode="json")
+                existing = db.execute("SELECT * FROM monthly_sales WHERE month=?", (values["month"],)).fetchone()
+                status = "new" if existing is None else (
+                    "conflict" if any(existing[key] != value for key, value in values.items()) else "unchanged")
+                rows.append({**summary(values), "status": status})
+        return {"rows": rows, "importable": all(row["status"] != "conflict" for row in rows),
+                "import_payload": batch.model_dump(mode="json")}
 
     @router.post("/import")
     def import_months(request: MonthlyImport):
