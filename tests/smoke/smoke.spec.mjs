@@ -79,3 +79,23 @@ test('operations dashboard supports beer setup and physical stock counts', async
   await page.getByRole('button',{name:'POS mappings',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Loyverse product mappings'})).toBeVisible();
 });
+
+test('purchased beer configuration persists', async ({page}) => {
+  await page.goto('/');
+  await page.getByRole('button',{name:'Beers',exact:true}).click();
+  const editor = page.locator('form').first();
+  const name = 'Synthetic purchased ' + Date.now();
+  await editor.getByLabel('Name',{exact:true}).fill(name);
+  await editor.getByLabel('Supply type').selectOption('purchased');
+  await editor.getByLabel('Supplier',{exact:true}).fill('Synthetic supplier');
+  await editor.getByLabel('Purchase lead (days)').fill('4');
+  await editor.getByRole('button',{name:'Save beer'}).click();
+  await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
+  await page.reload();
+  await page.getByRole('button',{name:'Beers',exact:true}).click();
+  const details = page.locator('details').filter({hasText:name});
+  await details.locator('summary').click();
+  await expect(details.getByLabel('Supply type')).toHaveValue('purchased');
+  await expect(details.getByLabel('Supplier',{exact:true})).toHaveValue('Synthetic supplier');
+  await expect(details.getByLabel('Purchase lead (days)')).toHaveValue('4');
+});
