@@ -2,6 +2,8 @@
 from datetime import datetime, timezone
 from email.message import EmailMessage
 import hashlib
+import fcntl
+from pathlib import Path
 import os
 import logging
 from brewforecast.logging_config import configure_logging, event
@@ -63,16 +65,22 @@ def smtp_sender(lines, env):
 def deliver(database, sender, *, now=None):
     now = now or datetime.now(timezone.utc)
     day = now.astimezone(ZoneInfo("America/Costa_Rica")).date().isoformat()
-    with connection(database) as db:
-        db.execute("BEGIN IMMEDIATE")
-        lines = alert_lines(forecasts(db, now=now))
-        if not lines:
-            return False
-        fingerprint = hashlib.sha256((day + "\n" + "\n".join(lines)).encode()).hexdigest()
-        if db.execute("SELECT 1 FROM notification_state WHERE fingerprint=?", (fingerprint,)).fetchone():
-            return False
+    # Serialize cooperating notification processes, not all SQLite writers.
+    lock_path = Path(database).resolve().with_suffix(".notification.lock")
+    with lock_path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with connection(database) as db:
+            db.execute("BEGIN")
+            lines = alert_lines(forecasts(db, now=now))
+            if not lines:
+                return False
+            fingerprint = hashlib.sha256((day + "\n" + "\n".join(lines)).encode()).hexdigest()
+            if db.execute("SELECT 1 FROM notification_state WHERE fingerprint=?", (fingerprint,)).fetchone():
+                return False
+        # No SQLite transaction or connection remains open during SMTP.
         sender(lines)
-        db.execute("INSERT INTO notification_state VALUES (?,?)", (fingerprint, now.isoformat()))
+        with connection(database) as db:
+            db.execute("INSERT INTO notification_state VALUES (?,?)", (fingerprint, now.isoformat()))
         return True
 
 
