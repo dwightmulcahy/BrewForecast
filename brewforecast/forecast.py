@@ -265,6 +265,8 @@ def forecasts(db, *, now=None, tz=None):
     now = now or datetime.now(timezone.utc)
     tz = tz or ZoneInfo(os.environ.get("TZ", "America/Costa_Rica"))
     today = now.astimezone(tz).date()
+    settings = read_forecast_settings(db)
+    include_distribution = settings["include_keg_distribution"]
     snapshot = inventory_snapshot(db)
     history = receipt_history(db, now=now, tz=tz)
     sales, first = daily_sales(db, tz, today)
@@ -288,6 +290,8 @@ def forecasts(db, *, now=None, tz=None):
             factor = 10000 / (10000 - beer["loss_bps"]) if channel == "draft" else 1
             volumes = {day: volume * factor for day, volume in sales[(beer["id"], channel)].items()}
             channel_models[channel] = channel_forecast(db, beer, channel, volumes, first, today, tz, monthly_rows)
+            if channel == "distribution" and not include_distribution:
+                continue
             for day, volume in volumes.items():
                 combined[day] += volume
         # Avoid counting pre-introduction zeros as demand.
@@ -302,7 +306,7 @@ def forecasts(db, *, now=None, tz=None):
             annual_history = list(zip(annual_dates, annual_values))
         # The aggregate taproom profile is applicable only to draft-only demand.
         # Do not use distribution-can totals as a proxy for all packaged sales.
-        historical_channel = 'taproom' if stock_type == 'draft' and not sales[(beer['id'], 'distribution')] else None
+        historical_channel = 'taproom' if stock_type == 'draft' and (not include_distribution or not sales[(beer['id'], 'distribution')]) else None
         model = select_model(values, dates, today, annual_history=annual_history,
                              monthly_rows=monthly_rows, historical_channel=historical_channel)
         row = {"beer_id": beer["id"], "name": beer["name"], "stock_type": stock_type,
@@ -341,7 +345,7 @@ def forecasts(db, *, now=None, tz=None):
                 row["with_scheduled_supply"] = project_with_receipts(state["volume_ml"], model["daily_ml"],
                     beer["lead_days"], beer["safety_days"], today, row["scheduled_receipts"])
         result.append(row)
-    return {"as_of": today.isoformat(), "stale_sales": stale, "receipt_history": history, "unmapped_variants": snapshot["unmapped_variants"],
+    return {"settings": settings, "as_of": today.isoformat(), "stale_sales": stale, "receipt_history": history, "unmapped_variants": snapshot["unmapped_variants"],
             "invalid_receipt_count": snapshot["invalid_receipt_count"], "forecasts": result}
 
 
