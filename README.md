@@ -115,3 +115,7 @@ Chromium exercises operational workflows and records executed JavaScript source 
 ### Historical sales diagnostics
 
 GET /api/pos/history (authenticated) and the forecast response expose aggregate receipt counts, observed date bounds, receipt-free gaps of at least seven complete calendar days, trailing receipt-free days, and watermark freshness. Dates use the brewery's Costa Rica timezone by default. Completeness remains explicitly unverified: gaps may be real closures, and a successful API import cannot independently prove that historical POS records are complete. Compare against Loyverse Back Office reports before trusting long-range forecasts. No customer identities or raw receipts are returned.
+
+### Combined annual and weekday demand
+
+A seventh candidate (`annual_weekday`) learns an 84-cell calendar-month and weekday profile. It requires two qualifying completed year-months for each month, with at least 20 eligible dates and two observations of every weekday in each year-month. Years receive equal weight. It competes on the same held-out MAE as simpler candidates, which win ties. Calendar-day depletion and reorder quantities follow the selected profile, including month transitions and conditional scheduled arrivals. This model needs substantial reliable historical sales; the application does not infer tourist multipliers or assume historical completeness.
