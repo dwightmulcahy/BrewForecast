@@ -72,16 +72,21 @@ const beerFields = b => [
   field('Safety buffer (days)','safety_days','number',b.safety_days ?? 7),
   field('Batch yield (mL)','batch_yield_ml','number',b.batch_yield_ml ?? 0),
   field('Active','active','checkbox',b.active ?? true),
+  field('Supply type','supply_type','select',b.supply_type ?? 'house_brewed',[['house_brewed','House brewed'],['purchased','Purchased']]),
+  field('Supplier','supplier','text',b.supplier ?? ''),
+  field('Purchase lead (days)','purchase_lead_days','number',b.purchase_lead_days ?? 7),
 ];
 function beerPayload(f) {
   return {name:f.name.value.trim(), style:f.style.value.trim(), keg_ml:Number(f.keg_ml.value),
     loss_bps:Math.round(Number(f.loss.value)*100), lead_days:Number(f.lead_days.value),
-    safety_days:Number(f.safety_days.value), batch_yield_ml:Number(f.batch_yield_ml.value), active:f.active.checked};
+    safety_days:Number(f.safety_days.value), batch_yield_ml:Number(f.batch_yield_ml.value), active:f.active.checked,
+    supply_type:f.supply_type.value, supplier:f.supplier.value.trim(), purchase_lead_days:Number(f.purchase_lead_days.value)};
 }
 const beerEditor = b => {
   const fields = beerFields(b);
   fields[1].querySelector('input').required = false;
   fields[3].querySelector('input').step = '0.01';
+  fields[9].querySelector('input').required = false;
   return form(b.id ? 'Edit ' + b.name : 'Add beer', fields, 'Save beer',
     f => api('beers' + (b.id ? '/' + b.id : ''), b.id ? 'PUT' : 'POST', beerPayload(f)));
 };
