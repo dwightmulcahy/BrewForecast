@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 
 @contextmanager
@@ -127,6 +127,16 @@ def initialize(path):
                 imported_at TEXT NOT NULL
             )""")
             db.execute("PRAGMA user_version = 8")
+        if version < 9:
+            db.execute("""CREATE TABLE packaging_settings (
+                effective_month TEXT PRIMARY KEY NOT NULL,
+                pint_ml INTEGER NOT NULL CHECK(pint_ml BETWEEN 1 AND 10000),
+                keg_ml INTEGER NOT NULL CHECK(keg_ml BETWEEN 1 AND 1000000),
+                can_ml INTEGER NOT NULL CHECK(can_ml BETWEEN 1 AND 10000)
+            )""")
+            db.executemany("INSERT INTO packaging_settings VALUES (?,?,?,?)",
+                           [("0001-01-01",473,19558,473),("2026-08-01",473,19558,355)])
+            db.execute("PRAGMA user_version = 9")
 
 
 def ready(path):
