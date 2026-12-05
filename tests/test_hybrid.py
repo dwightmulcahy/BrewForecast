@@ -3,8 +3,6 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import json
 
-import pytest
-
 from brewforecast.db import connection, initialize
 from brewforecast.forecast import forecasts, select_model, project_profile
 from brewforecast.hybrid import hybrid_candidate, hybrid_profile
