@@ -36,6 +36,13 @@ def test_channel_forecasts_share_inventory(tmp_path):
         assert draft["status"] == "missing_count"
         assert can["channel_forecasts"]["can"]["status"] == "insufficient_history"
         assert can["channel_forecasts"]["can"]["forecast"] is None
+        db.execute("UPDATE forecast_settings SET include_keg_distribution=0")
+        excluded = forecasts(db,now=datetime(2025,5,1,12,tzinfo=timezone.utc),tz=ZoneInfo("UTC"))
+        excluded_draft = next(r for r in excluded["forecasts"] if r["stock_type"]=="draft")
+        assert excluded["settings"] == {"include_keg_distribution": False}
+        assert excluded_draft["forecast"]["daily_ml"] == pytest.approx(1000)
+        assert excluded_draft["channel_forecasts"] == channels
+        assert excluded_draft["stock_ml"] == draft["stock_ml"]
         db.execute("DELETE FROM pos_records")
         empty = forecasts(db,now=datetime(2025,5,1,12,tzinfo=timezone.utc),tz=ZoneInfo("UTC"))
         assert all(c["status"]=="no_observed_sales" for r in empty["forecasts"] for c in r["channel_forecasts"].values())

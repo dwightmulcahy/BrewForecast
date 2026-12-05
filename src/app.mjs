@@ -88,6 +88,7 @@ const beerEditor = b => {
 
 async function forecasts() {
   const data = await api('forecasts');
+  const settings = form('Forecast demand settings', [field('Include external keg distribution in stock demand','include_keg_distribution','checkbox',data.settings?.include_keg_distribution ?? true)], 'Save forecast settings', f=>api('forecast/settings','PUT',{include_keg_distribution:f.include_keg_distribution.checked}));
   const warnings = [];
   if (data.receipt_history?.completeness === 'unverified') warnings.push(data.receipt_history.warning);
   if (data.stale_sales) warnings.push('Sales synchronization is stale or has not run.');
@@ -107,7 +108,7 @@ async function forecasts() {
     text('p', f.provisional ? 'Provisional: incomplete or stale data.' : 'Historical stock availability may be incomplete.'),
     ...(f.with_scheduled_supply?.stockout_date ? [text('p','Conditional stockout with scheduled supply: '+f.with_scheduled_supply.stockout_date),text('p','Conditional brew date: '+f.with_scheduled_supply.brew_date)] : []),
     ...(f.scheduled_receipts??[]).map(r=>text('p','Planned receipt: '+r.ready_date+' · '+liters(r.volume_ml)))));
-  return [text('h2','Demand forecasts'), text('p','As of ' + data.as_of), ...warnings.map(w => el('p',{className:'warning',textContent:w})),
+  return [text('h2','Demand forecasts'), text('p','As of ' + data.as_of), settings, text('p','Excluding distribution changes projected demand only; recorded sales and physical stock deductions remain unchanged. Separate channel estimates remain visible.'), ...warnings.map(w => el('p',{className:'warning',textContent:w})),
     cards.length ? el('div',{className:'cards'},...cards) : text('p','Add beers and import sales to begin forecasting.')];
 }
 
