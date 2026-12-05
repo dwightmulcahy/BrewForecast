@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 
 @contextmanager
@@ -151,6 +151,21 @@ def initialize(path):
             db.execute("ALTER TABLE beers ADD COLUMN supplier TEXT NOT NULL DEFAULT ''")
             db.execute("ALTER TABLE beers ADD COLUMN purchase_lead_days INTEGER NOT NULL DEFAULT 7 CHECK(purchase_lead_days BETWEEN 0 AND 365)")
             db.execute("PRAGMA user_version = 11")
+
+        if version < 12:
+            db.execute("ALTER TABLE stock_events ADD COLUMN revision INTEGER NOT NULL DEFAULT 1 CHECK(revision >= 1)")
+            db.execute("ALTER TABLE stock_events ADD COLUMN deleted_at TEXT")
+            db.execute("""CREATE TABLE stock_event_audit (
+                id INTEGER PRIMARY KEY,
+                event_id INTEGER NOT NULL REFERENCES stock_events(id),
+                action TEXT NOT NULL CHECK(action IN ('edit','delete','restore')),
+                old_event TEXT NOT NULL,
+                new_event TEXT NOT NULL,
+                changed_at TEXT NOT NULL,
+                actor TEXT NOT NULL
+            )""")
+            db.execute("CREATE INDEX stock_event_audit_lookup ON stock_event_audit(event_id, id)")
+            db.execute("PRAGMA user_version = 12")
 
 
 def ready(path):

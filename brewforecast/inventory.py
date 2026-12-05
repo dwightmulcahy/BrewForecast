@@ -5,8 +5,8 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field, AwareDatetime, model_validator
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field, AwareDatetime, ConfigDict, model_validator
 
 from brewforecast.db import connection
 from brewforecast.logging_config import event as log_event
@@ -28,6 +28,8 @@ class StockEvent(BaseModel):
 
     @model_validator(mode="after")
     def validate_event(self):
+        if self.event_key.startswith("production:"):
+            raise ValueError("Production event keys are reserved")
         if self.occurred_at > datetime.now(timezone.utc):
             raise ValueError("Inventory events cannot be in the future")
         if self.volume_ml is not None:
@@ -92,6 +94,93 @@ def canonical_volume_ml(db, event):
     return volume
 
 
+
+class EventRevision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(gt=0)
+
+
+class EventEdit(EventRevision):
+    event: StockEvent
+
+
+class EventPreview(EventRevision):
+    action: Literal["edit", "delete", "restore"]
+    event: StockEvent | None = None
+
+    @model_validator(mode="after")
+    def required_edit(self):
+        if (self.action == "edit") != (self.event is not None):
+            raise ValueError("Only edits require an event payload")
+        return self
+
+
+def editable_event(db, event_id, expected_revision, action):
+    row = db.execute("SELECT * FROM stock_events WHERE id=?", (event_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Inventory event not found")
+    old = dict(row)
+    if old["event_key"].startswith("production:"):
+        raise HTTPException(403, "Production-generated inventory events cannot be edited")
+    if old["revision"] != expected_revision:
+        raise HTTPException(409, "Inventory event changed; reload before editing")
+    if action == "restore":
+        if old["deleted_at"] is None:
+            raise HTTPException(409, "Inventory event is not deleted")
+    elif old["deleted_at"] is not None:
+        raise HTTPException(409, "Deleted inventory event must be restored first")
+    return old
+
+
+def apply_event_change(db, old, action, event=None):
+    if action == "edit":
+        if event.event_key != old["event_key"]:
+            raise HTTPException(422, "Inventory event key cannot be changed")
+        if not db.execute("SELECT id FROM beers WHERE id=?", (event.beer_id,)).fetchone():
+            raise HTTPException(404, "Beer not found")
+        values = event.model_dump(exclude={"quantity", "unit"})
+        values["occurred_at"] = timestamp(event.occurred_at.isoformat())
+        values["volume_ml"] = canonical_volume_ml(db, event)
+        values["id"] = old["id"]
+        db.execute("""UPDATE stock_events SET beer_id=:beer_id,stock_type=:stock_type,
+            occurred_at=:occurred_at,kind=:kind,volume_ml=:volume_ml,note=:note,
+            revision=revision+1 WHERE id=:id""", values)
+    elif action == "delete":
+        db.execute("UPDATE stock_events SET deleted_at=?,revision=revision+1 WHERE id=?",
+                   (timestamp(datetime.now(timezone.utc).isoformat()), old["id"]))
+    elif action == "restore":
+        db.execute("UPDATE stock_events SET deleted_at=NULL,revision=revision+1 WHERE id=?",
+                   (old["id"],))
+    return dict(db.execute("SELECT * FROM stock_events WHERE id=?", (old["id"],)).fetchone())
+
+
+def impact_for(db, before, after, old, updated):
+    affected = {(old["beer_id"], old["stock_type"]),
+                (updated["beer_id"], updated["stock_type"])}
+    first = {(s["beer_id"], s["stock_type"]): s for s in before["stocks"]}
+    last = {(s["beer_id"], s["stock_type"]): s for s in after["stocks"]}
+    rows = []
+    for key in sorted(affected):
+        a, b = first[key], last[key]
+        old_ml, new_ml = a["volume_ml"], b["volume_ml"]
+        rows.append({"beer_id": key[0], "stock_type": key[1], "name": b["name"],
+                     "before_ml": old_ml, "after_ml": new_ml,
+                     "delta_ml": new_ml - old_ml if old_ml is not None and new_ml is not None else None})
+    return rows
+
+
+def actor_from_request(request):
+    configured = request.app.state.credentials
+    return configured[0] if configured else "local"
+
+
+def audit_event_change(db, old, updated, action, actor):
+    db.execute("""INSERT INTO stock_event_audit(event_id,action,old_event,new_event,changed_at,actor)
+        VALUES (?,?,?,?,?,?)""",
+        (old["id"], action, json.dumps(old, sort_keys=True), json.dumps(updated, sort_keys=True),
+         timestamp(datetime.now(timezone.utc).isoformat()), actor))
+
+
 def inventory_snapshot(db):
     beers = [dict(r) for r in db.execute("SELECT * FROM beers ORDER BY name")]
     mappings = {r["variant_id"]: dict(r) for r in db.execute("SELECT * FROM product_mappings")}
@@ -100,7 +189,7 @@ def inventory_snapshot(db):
         for stock_type in ("draft", "can"):
             args = (beer["id"], stock_type)
             count = db.execute("""SELECT * FROM stock_events WHERE beer_id=? AND stock_type=?
-                AND kind='count' ORDER BY occurred_at DESC,id DESC LIMIT 1""", args).fetchone()
+                AND kind='count' AND deleted_at IS NULL ORDER BY occurred_at DESC,id DESC LIMIT 1""", args).fetchone()
             state = {"beer_id": beer["id"], "name": beer["name"], "stock_type": stock_type,
                      "counted_at": count["occurred_at"] if count else None,
                      "volume_ml": None, "pos_consumed_ml": 0, "manual_delta_ml": 0,
@@ -109,6 +198,7 @@ def inventory_snapshot(db):
                 state["volume_ml"] = count["volume_ml"]
                 state["manual_delta_ml"] = db.execute("""SELECT COALESCE(SUM(volume_ml),0)
                     FROM stock_events WHERE beer_id=? AND stock_type=? AND kind!='count'
+                    AND deleted_at IS NULL
                     AND (occurred_at>? OR (occurred_at=? AND id>?))""",
                     (*args, count["occurred_at"], count["occurred_at"], count["id"])).fetchone()[0]
             states[args] = state
@@ -223,5 +313,60 @@ def inventory_router(database):
         log_event("inventory_recorded", event_id=result["id"], beer_id=result["beer_id"],
                   stock_type=result["stock_type"], kind=result["kind"], volume_ml=result["volume_ml"])
         return result
+
+
+    @router.post("/events/{event_id}/preview")
+    def preview_event(event_id: int, request: EventPreview):
+        with connection(database) as db:
+            db.execute("BEGIN IMMEDIATE")
+            old = editable_event(db, event_id, request.expected_revision, request.action)
+            before = inventory_snapshot(db)
+            db.execute("SAVEPOINT inventory_preview")
+            updated = apply_event_change(db, old, request.action, request.event)
+            after = inventory_snapshot(db)
+            impact = impact_for(db, before, after, old, updated)
+            db.execute("ROLLBACK TO SAVEPOINT inventory_preview")
+            db.execute("RELEASE SAVEPOINT inventory_preview")
+            return {"action": request.action, "event_id": event_id, "impact": impact,
+                    "warning": "Physical counts reset subsequent inventory baselines; "
+                               "changes are recalculated chronologically."}
+
+    @router.put("/events/{event_id}")
+    def edit_event(event_id: int, edit: EventEdit, request: Request):
+        with connection(database) as db:
+            db.execute("BEGIN IMMEDIATE")
+            old = editable_event(db, event_id, edit.expected_revision, "edit")
+            updated = apply_event_change(db, old, "edit", edit.event)
+            audit_event_change(db, old, updated, "edit", actor_from_request(request))
+        log_event("inventory_event_edited", event_id=event_id)
+        return updated
+
+    @router.delete("/events/{event_id}")
+    def delete_event(event_id: int, revision: EventRevision, request: Request):
+        with connection(database) as db:
+            db.execute("BEGIN IMMEDIATE")
+            old = editable_event(db, event_id, revision.expected_revision, "delete")
+            updated = apply_event_change(db, old, "delete")
+            audit_event_change(db, old, updated, "delete", actor_from_request(request))
+        log_event("inventory_event_deleted", event_id=event_id)
+        return updated
+
+    @router.post("/events/{event_id}/restore")
+    def restore_event(event_id: int, revision: EventRevision, request: Request):
+        with connection(database) as db:
+            db.execute("BEGIN IMMEDIATE")
+            old = editable_event(db, event_id, revision.expected_revision, "restore")
+            updated = apply_event_change(db, old, "restore")
+            audit_event_change(db, old, updated, "restore", actor_from_request(request))
+        log_event("inventory_event_restored", event_id=event_id)
+        return updated
+
+    @router.get("/events/{event_id}/audit")
+    def event_audit(event_id: int):
+        with connection(database) as db:
+            if not db.execute("SELECT id FROM stock_events WHERE id=?", (event_id,)).fetchone():
+                raise HTTPException(404, "Inventory event not found")
+            return [dict(row) for row in db.execute("""SELECT * FROM stock_event_audit
+                WHERE event_id=? ORDER BY id DESC LIMIT 100""", (event_id,))]
 
     return router

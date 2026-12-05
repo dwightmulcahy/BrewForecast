@@ -13,6 +13,7 @@ FIELDS = {"method", "route", "status", "duration_ms", "outcome", "resource",
 EVENTS = {"app_start", "app_stop", "startup_failed", "http_request",
           "worker_start", "worker_stop", "worker_locked", "job_result",
           "sync_resource", "sync_progress", "sync_retry", "notification_result", "inventory_recorded",
+          "inventory_event_edited", "inventory_event_deleted", "inventory_event_restored",
           "batch_created", "batch_rescheduled", "batch_progress",
           "batch_completed", "equipment_updated", "backup_result"}
 LOG = logging.getLogger("brewforecast")

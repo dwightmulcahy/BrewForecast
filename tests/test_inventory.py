@@ -115,3 +115,103 @@ def test_unit_quantities_are_converted_once_using_local_effective_date(tmp_path)
         ]:
             assert record(key, **changes).status_code == 422, key
         assert len(client.get("/api/inventory/events").json()) == 9
+
+def test_edit_delete_restore_manual_inventory_events_with_audit(tmp_path):
+    path = tmp_path / "db"
+    auth = ("admin", "synthetic-password")
+    with TestClient(create_app(path, credentials=auth)) as client:
+        def write(method, url, payload):
+            return client.request(method, url, auth=auth, headers=HEADERS, json=payload)
+        for name in ("Synthetic IPA", "Synthetic Lager"):
+            assert write("POST", "/api/beers", {"name":name}).status_code == 201
+        def record(key, volume, at, kind="count", beer_id=1):
+            body = {"event_key":key, "beer_id":beer_id, "stock_type":"draft",
+                    "occurred_at":at, "kind":kind, "volume_ml":volume, "note":"Synthetic event"}
+            response = write("POST", "/api/inventory/events", body)
+            assert response.status_code == 201
+            return response.json(), body
+        first, _ = record("start", 10000, "2026-01-01T00:00:00Z")
+        delta, _ = record("receipt", 1000, "2026-01-02T00:00:00Z", "packaged")
+        second, second_body = record("recount", 20000, "2026-01-03T00:00:00Z")
+        waste, _ = record("waste", -500, "2026-01-04T00:00:00Z", "waste")
+        stock = lambda beer=1: next(s for s in client.get("/api/inventory", auth=auth).json()["stocks"]
+                                    if s["beer_id"] == beer and s["stock_type"] == "draft")["volume_ml"]
+        assert stock() == 19500
+        url = f"/api/inventory/events/{second['id']}"
+        preview = write("POST", url+"/preview", {"expected_revision":1,"action":"delete"})
+        assert preview.status_code == 200
+        assert preview.json()["impact"][0]["before_ml"] == 19500
+        assert preview.json()["impact"][0]["after_ml"] == 10500
+        assert stock() == 19500  # Preview MUST roll back.
+        assert client.get(url+"/audit", auth=auth).json() == []
+        deleted = write("DELETE", url, {"expected_revision":1})
+        assert deleted.status_code == 200
+        assert deleted.json()["revision"] == 2
+        assert deleted.json()["deleted_at"]
+        assert stock() == 10500
+        assert write("DELETE", url, {"expected_revision":1}).status_code == 409
+        assert write("PUT", url, {"expected_revision":2,"event":second_body}).status_code == 409
+        restored = write("POST", url+"/restore", {"expected_revision":2})
+        assert restored.status_code == 200
+        assert restored.json()["revision"] == 3
+        assert restored.json()["deleted_at"] is None
+        assert stock() == 19500
+        proposed = {**second_body, "volume_ml":21000, "note":"Corrected synthetic baseline"}
+        edit_preview = write("POST", url+"/preview", {"expected_revision":3,"action":"edit","event":proposed})
+        assert edit_preview.status_code == 200
+        assert edit_preview.json()["impact"][0]["after_ml"] == 20500
+        assert stock() == 19500
+        edited = write("PUT", url, {"expected_revision":3, "event":proposed})
+        assert edited.status_code == 200
+        assert edited.json()["revision"] == 4
+        assert stock() == 20500
+        assert write("PUT", url, {"expected_revision":3,"event":proposed}).status_code == 409
+        audit = client.get(url+"/audit", auth=auth).json()
+        assert [a["action"] for a in audit] == ["edit", "restore", "delete"]
+        assert all(a["actor"] == "admin" for a in audit)
+        assert json.loads(audit[0]["old_event"])["volume_ml"] == 20000
+        assert json.loads(audit[0]["new_event"])["volume_ml"] == 21000
+        assert write("PUT",url,{"expected_revision":4,"event":{**proposed,"event_key":"changed"}}).status_code == 422
+        assert write("POST",url+"/preview",{"expected_revision":4,"action":"edit"}).status_code == 422
+        assert write("POST",url+"/restore",{"expected_revision":4}).status_code == 409
+        assert write("POST","/api/inventory/events",{
+            **second_body, "event_key":"production:9:draft"}).status_code == 422
+        with connection(path) as db:
+            db.execute("""INSERT INTO stock_events
+                (event_key,beer_id,stock_type,occurred_at,kind,volume_ml,note,recorded_at)
+                VALUES ('production:9:draft',1,'draft','2026-01-05T00:00:00Z',
+                        'packaged',1000,'Synthetic generated','2026-01-05T00:00:00Z')""")
+            generated_id = db.execute("SELECT id FROM stock_events WHERE event_key='production:9:draft'").fetchone()[0]
+        assert write("DELETE",f"/api/inventory/events/{generated_id}",{"expected_revision":1}).status_code == 403
+        assert write("POST",f"/api/inventory/events/{generated_id}/preview",
+                     {"expected_revision":1,"action":"delete"}).status_code == 403
+        assert write("DELETE",url,{"expected_revision":4}).status_code == 200
+        assert client.get(url+"/audit", auth=auth).json()[0]["action"] == "delete"
+        # The event remains in the ledger for restoration, not silently erased.
+        assert any(e["id"] == second["id"] and e["deleted_at"] for e in
+                   client.get("/api/inventory/events",auth=auth).json())
+        assert client.request("DELETE",url,headers=HEADERS,json={"expected_revision":4}).status_code == 401
+        assert client.request("DELETE",url,auth=auth,json={"expected_revision":4}).status_code == 403
+
+
+def test_edit_move_event_recalculates_both_stock_streams(tmp_path):
+    path = tmp_path / "db"
+    with TestClient(create_app(path)) as client:
+        for name in ("Synthetic A","Synthetic B"):
+            assert client.post("/api/beers",headers=HEADERS,json={"name":name}).status_code == 201
+        base = {"event_key":"physical","beer_id":1,"stock_type":"draft",
+                "occurred_at":"2026-01-01T00:00:00Z","kind":"count","volume_ml":10000,"note":"Synthetic"}
+        record = client.post("/api/inventory/events",headers=HEADERS,json=base).json()
+        url = f"/api/inventory/events/{record['id']}"
+        proposed = {**base,"beer_id":2}
+        payload = {"expected_revision":1,"action":"edit","event":proposed}
+        preview = client.post(url+"/preview",headers=HEADERS,json=payload)
+        assert preview.status_code == 200
+        impact = preview.json()["impact"]
+        assert len(impact) == 2
+        assert any(r["beer_id"]==1 and r["after_ml"] is None for r in impact)
+        assert any(r["beer_id"]==2 and r["after_ml"]==10000 for r in impact)
+        assert client.put(url,headers=HEADERS,json={"expected_revision":1,"event":proposed}).status_code == 200
+        stocks = client.get("/api/inventory").json()["stocks"]
+        assert next(s["volume_ml"] for s in stocks if s["beer_id"]==1 and s["stock_type"]=="draft") is None
+        assert next(s["volume_ml"] for s in stocks if s["beer_id"]==2 and s["stock_type"]=="draft") == 10000

@@ -188,6 +188,87 @@ async function inventory() {
     editor.elements[key].addEventListener('input',updateEstimate);
   editor.append(estimate);
   updateUnits();
+
+  const editSections = [];
+  const describeImpact = preview => preview.impact.map(i =>
+    i.name+' · '+i.stock_type+': '+liters(i.before_ml)+' → '+liters(i.after_ml)).join('\\n');
+  const eventRows = events.map(e => {
+    const managed = !e.revision || (e.event_key??'').startsWith('production:');
+    const deleted = Boolean(e.deleted_at);
+    const controls = el('div',{className:'event-actions'});
+    if (managed) {
+      controls.append(text('span','Managed automatically'));
+    } else {
+      const mutate = (label,action) => {
+        const button = el('button',{type:'button',textContent:label,
+          ariaLabel:label+' inventory event #'+e.id});
+        button.addEventListener('click',async () => {
+          button.disabled = true;
+          try {
+            const endpoint = 'inventory/events/'+e.id;
+            const body = {expected_revision:e.revision};
+            const preview = await api(endpoint+'/preview','POST',{...body,action});
+            if (!confirm(label+' inventory event #'+e.id+'?\\n'+describeImpact(preview)+
+                '\\nPhysical counts reset inventory baselines; future balances are recalculated.')) return;
+            await api(endpoint+(action==='restore'?'/restore':''),action==='delete'?'DELETE':'POST',body);
+            status.textContent = 'Saved.';
+            await render(current,true);
+          } catch(error) {
+            status.textContent = error.message;
+          } finally {
+            button.disabled = false;
+          }
+        });
+        return button;
+      };
+      if (deleted) {
+        controls.append(mutate('Restore','restore'));
+      } else {
+        const when = new Date(e.occurred_at);
+        const local = new Date(when.getTime()-when.getTimezoneOffset()*60000).toISOString().slice(0,16);
+        const editorFields = [
+          field('Beer','beer_id','select',e.beer_id,choices),
+          field('Stock type','stock_type','select',e.stock_type,stockChoices),
+          field('Event','kind','select',e.kind,[['count','Physical count'],['packaged','Packaged'],['waste','Waste'],['adjustment','Adjustment'],['distribution','Distribution (not in POS)']]),
+          field('Quantity','quantity','number',Math.abs(e.volume_ml)),
+          field('Unit','unit','select','ml',e.stock_type==='can'?canUnits:draftUnits),
+          field('Local date/time','occurred_at','datetime-local',local),
+          field('Reason / reference','note','text',e.note)
+        ];
+        const edit = form('Edit inventory event #'+e.id,editorFields,'Save changes',async f=>{
+          let amount = f.quantity.value;
+          if (e.kind==='adjustment' && e.volume_ml<0 && f.kind.value==='adjustment' && !amount.startsWith('-')) {
+            amount='-'+amount;
+          }
+          const updated = {event_key:e.event_key,beer_id:Number(f.beer_id.value),
+            stock_type:f.stock_type.value,kind:f.kind.value,quantity:amount,unit:f.unit.value,
+            occurred_at:new Date(f.occurred_at.value).toISOString(),note:f.note.value};
+          const body = {expected_revision:e.revision,event:updated};
+          const preview = await api('inventory/events/'+e.id+'/preview','POST',{...body,action:'edit'});
+          if (!confirm('Save changes to inventory event #'+e.id+'?\\n'+describeImpact(preview)+
+              '\\nCounts and POS deductions will be recalculated chronologically.')) {
+            throw new Error('Edit cancelled.');
+          }
+          return api('inventory/events/'+e.id,'PUT',body);
+        });
+        edit.elements.quantity.step = 'any';
+        const refreshUnits = () => {
+          const options = edit.elements.stock_type.value==='can'?canUnits:draftUnits;
+          const previous = edit.elements.unit.value;
+          edit.elements.unit.replaceChildren(...options.map(([value,label])=>el('option',{value,textContent:label})));
+          if(options.some(([value])=>value===previous)) edit.elements.unit.value=previous;
+        };
+        edit.elements.stock_type.addEventListener('change',refreshUnits);
+        const section = el('details',{className:'editor'},text('summary','Edit event #'+e.id),edit);
+        editSections.push(section);
+        const open = el('button',{type:'button',textContent:'Edit',ariaLabel:'Edit inventory event #'+e.id});
+        open.addEventListener('click',()=>{section.open=true;section.scrollIntoView({block:'nearest'});});
+        controls.append(open,mutate('Delete','delete'));
+      }
+    }
+    return [e.occurred_at,beers.find(b=>b.id===e.beer_id)?.name,e.stock_type,
+      e.kind+(deleted?' (deleted)':''),liters(e.volume_ml),e.note,controls];
+  });
   return [text('h2','Inventory'),text('p','Counts are physical baselines. Enter distribution only if it is not recorded in the POS.'),
     table(['Beer','Stock','Volume','Sixtel equivalents','Counted at'],data.stocks.map(s=>[s.name,s.stock_type,liters(s.volume_ml),s.stock_type==='draft'&&s.volume_ml!=null?(s.volume_ml/s.keg_ml).toFixed(2):null,s.counted_at])),
     data.unmapped_variants.length ? el('section',{className:'warning'},
@@ -198,7 +279,7 @@ async function inventory() {
             ariaLabel:'Map '+item.display_name,onclick:()=>render('POS mappings')}))))) :
       text('p','No unmapped receipts reported.'),
     ...(choices.length ? [editor] : [text('p','Add beers before recording stock.')]),
-    text('h3','Recent inventory events'),table(['Date','Beer','Stock','Event','Volume','Note'],events.map(e=>[e.occurred_at,beers.find(b=>b.id===e.beer_id)?.name,e.stock_type,e.kind,liters(e.volume_ml),e.note]))];
+    text('h3','Recent inventory events'),table(['Date','Beer','Stock','Event','Volume','Note','Actions'],eventRows),...editSections];
 }
 
 async function beers() {
