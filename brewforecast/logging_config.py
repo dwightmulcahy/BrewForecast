@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
 FIELDS = {"method", "route", "status", "duration_ms", "outcome", "resource",
-          "records", "job", "error_type", "event_id", "beer_id", "stock_type",
+          "records", "job", "error_type", "error_code", "error_reason", "event_id", "beer_id", "stock_type",
           "kind", "batch_id", "batch_status", "equipment_id", "draft_ml",
           "can_ml", "volume_ml", "schema_version"}
 EVENTS = {"app_start", "app_stop", "startup_failed", "http_request",
