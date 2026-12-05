@@ -27,7 +27,7 @@ test('dashboard coverage across operational workflows', async ({page}) => {
     if(path==='pos/variants') data=variants;
     if(path==='production/equipment') data=equipment;
     if(path==='production/batches') data=batches;
-    if(path==='forecasts') data={as_of:'2026-12-04',stale_sales:true,unmapped_variants:['v'],invalid_receipt_count:1,forecasts:[{name:'IPA',stock_type:'draft',status:'brew_now',stock_ml:19558,forecast:{daily_ml:1000,backtest_mae_ml:20},days_remaining:19,brew_date:'2026-12-04',stockout_date:'2026-12-23',reorder_ml:28000,provisional:true,with_scheduled_supply:{stockout_date:'2027-01-10',brew_date:'2026-12-20'},scheduled_receipts:[{ready_date:'2026-12-15',volume_ml:700000}]},{name:'IPA',stock_type:'can',status:'missing_count',stock_ml:null,provisional:false}]};
+    if(path==='forecasts') data={receipt_history:{completeness:'unverified',warning:'Historical completeness is unverified.'},as_of:'2026-12-04',stale_sales:true,unmapped_variants:['v'],invalid_receipt_count:1,forecasts:[{name:'IPA',stock_type:'draft',status:'brew_now',stock_ml:19558,forecast:{daily_ml:1000,backtest_mae_ml:20},days_remaining:19,brew_date:'2026-12-04',stockout_date:'2026-12-23',reorder_ml:28000,provisional:true,with_scheduled_supply:{stockout_date:'2027-01-10',brew_date:'2026-12-20'},scheduled_receipts:[{ready_date:'2026-12-15',volume_ml:700000}]},{name:'IPA',stock_type:'can',status:'missing_count',stock_ml:null,provisional:false}]};
     if(path==='about') data={started_at:'2026-12-04T00:00:00Z'};
     await route.fulfill({json:data});
   });
@@ -36,6 +36,7 @@ test('dashboard coverage across operational workflows', async ({page}) => {
   await page.addInitScript(()=>localStorage.setItem('brewforecast.seenVersion','1.2.0'));
   await page.goto('/');
   await expect(page.getByText('Conditional stockout with scheduled supply: 2027-01-10')).toBeVisible();
+  await expect(page.getByText('Historical completeness is unverified.')).toBeVisible();
   await tab('Beers','Beer configuration');
   await page.locator('details').filter({hasText:'IPA'}).locator('summary').click();
   const edit=page.locator('details form');
