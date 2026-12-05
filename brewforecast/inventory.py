@@ -99,8 +99,36 @@ def inventory_snapshot(db):
         if state["volume_ml"] is not None:
             state["volume_ml"] += state["manual_delta_ml"] - state["pos_consumed_ml"]
         state["negative_stock"] = state["volume_ml"] is not None and state["volume_ml"] < 0
+    # Display human-readable catalog names without changing UUID-based mapping identity.
+    # A missing or stale POS catalog must never be mistaken for an absent sale.
+    catalog_names = {}
+    if unmapped:
+        for row in db.execute("SELECT payload FROM pos_records WHERE resource='items'"):
+            try:
+                item = json.loads(row[0])
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(item, dict) or not isinstance(item.get("variants"), list):
+                continue
+            for variant in item["variants"]:
+                if not isinstance(variant, dict):
+                    continue
+                identity = variant.get("variant_id") or variant.get("id")
+                if identity not in unmapped:
+                    continue
+                parts = [item.get("item_name") or item.get("name"),
+                         variant.get("sku"), variant.get("option1_value"),
+                         variant.get("option2_value"), variant.get("option3_value")]
+                display = " · ".join(str(part).strip() for part in parts
+                                     if isinstance(part, (str, int)) and str(part).strip())
+                if display:
+                    catalog_names[identity] = display
+    unmapped_ids = sorted(unmapped)
     watermark = db.execute("SELECT watermark FROM sync_state WHERE resource='receipts'").fetchone()
-    return {"stocks": list(states.values()), "unmapped_variants": sorted(unmapped),
+    return {"stocks": list(states.values()), "unmapped_variants": unmapped_ids,
+            "unmapped_products": [{"variant_id": identity,
+                                   "display_name": catalog_names.get(identity, identity)}
+                                  for identity in unmapped_ids],
             "invalid_receipt_count": invalid, "receipt_watermark": watermark[0] if watermark else None}
 
 

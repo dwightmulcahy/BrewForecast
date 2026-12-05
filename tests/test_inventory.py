@@ -47,6 +47,7 @@ def test_inventory(tmp_path):
         assert result["stocks"][0]["volume_ml"] == 19558+900-946
         assert result["stocks"][1]["volume_ml"] is None
         assert result["unmapped_variants"] == ["unknown"]
+        assert result["unmapped_products"] == [{"variant_id": "unknown", "display_name": "unknown"}]
         assert result["invalid_receipt_count"] == 3
         assert result["receipt_watermark"] == "watermark"
         assert len(client.get("/api/inventory/events").json()) == 3
@@ -54,3 +55,27 @@ def test_inventory(tmp_path):
         assert client.get("/api/inventory").json()["stocks"][0]["volume_ml"] == 500
         assert post(event_key="loss", kind="waste", occurred_at="2026-01-05T00:00:00Z",volume_ml=-600).status_code == 201
         assert client.get("/api/inventory").json()["stocks"][0]["negative_stock"]
+
+
+def test_unmapped_names_resolve_from_synced_pos_catalog(tmp_path):
+    path = tmp_path / "db"
+    with TestClient(create_app(path)) as client:
+        with connection(path) as db:
+            item = {"item_name": "Synthetic Pale Ale", "variants": [
+                {"variant_id": "named-variant", "sku": "PA-01", "option1_value": "Pint"},
+                {"variant_id": "irrelevant", "sku": "UNUSED"}]}
+            db.execute("INSERT INTO pos_records VALUES ('items',?,?,?)",
+                       ("catalog-1", "now", json.dumps(item)))
+            db.execute("INSERT INTO pos_records VALUES ('items',?,?,?)",
+                       ("malformed", "now", "invalid JSON"))
+            receipt = {"receipt_type": "SALE", "receipt_date": "2026-01-03T00:00:00Z",
+                       "line_items": [{"variant_id": "named-variant", "quantity": 1},
+                                      {"variant_id": "missing-name", "quantity": 1}]}
+            db.execute("INSERT INTO pos_records VALUES ('receipts',?,?,?)",
+                       ("receipt-1", "now", json.dumps(receipt)))
+        result = client.get("/api/inventory").json()
+        assert result["unmapped_variants"] == ["missing-name", "named-variant"]
+        assert result["unmapped_products"] == [
+            {"variant_id": "missing-name", "display_name": "missing-name"},
+            {"variant_id": "named-variant", "display_name": "Synthetic Pale Ale · PA-01 · Pint"},
+        ]
