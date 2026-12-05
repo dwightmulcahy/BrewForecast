@@ -1,9 +1,11 @@
 from datetime import datetime, timezone
 from unittest.mock import patch
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import pytest
 
-from brewforecast.db import initialize
+from brewforecast.db import initialize, connection
 from brewforecast.notifications import alert_lines, deliver, smtp_sender, main
 
 
@@ -64,3 +66,31 @@ def test_cli(monkeypatch):
         monkeypatch.setenv("BREWFORECAST_EMAIL_ENABLED","1")
         main()
         send.assert_called_once()
+
+
+def test_smtp_does_not_block_database_writers(tmp_path):
+    path = tmp_path / "db"
+    initialize(path)
+    now = datetime(2026,12,3,12,tzinfo=timezone.utc)
+    entered, release = Event(), Event()
+    messages = []
+
+    def sender(lines):
+        messages.append(lines)
+        entered.set()
+        assert release.wait(5)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(deliver, path, sender, now=now)
+        try:
+            assert entered.wait(5)
+            second = pool.submit(deliver, path, sender, now=now)
+            with connection(path) as db:
+                db.execute("PRAGMA busy_timeout=100")
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("INSERT INTO sync_state VALUES ('items','test')")
+        finally:
+            release.set()
+        assert first.result(timeout=5)
+        assert not second.result(timeout=5)
+    assert len(messages) == 1
