@@ -90,7 +90,7 @@ class LoyverseClient:
         if resource not in {"receipts", "items", "stores", "categories"}:
             raise ValueError("Unsupported Loyverse resource")
         params = dict(filters)
-        if resource in {"receipts", "items"}:
+        if resource in {"receipts", "items", "categories"}:
             params["limit"] = 250
         seen = set()
         while True:
@@ -105,6 +105,6 @@ class LoyverseClient:
             if not isinstance(cursor, str) or cursor in seen:
                 raise LoyverseError("Invalid or repeated Loyverse cursor")
             seen.add(cursor)
-            if resource in {"stores", "categories"}:
+            if resource == "stores":
                 raise LoyverseError("Unexpected cursor for nonpaginated resource")
             params["cursor"] = cursor
