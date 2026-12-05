@@ -12,6 +12,7 @@ from fastapi import APIRouter
 
 from brewforecast.db import connection
 from brewforecast.inventory import inventory_snapshot
+from brewforecast.import_diagnostics import receipt_history
 from brewforecast.loyverse import LoyverseError
 from brewforecast.sync import timestamp
 from brewforecast.seasonal import seasonal_candidate, project_monthly
@@ -226,6 +227,7 @@ def forecasts(db, *, now=None, tz=None):
     tz = tz or ZoneInfo(os.environ.get("TZ", "America/Costa_Rica"))
     today = now.astimezone(tz).date()
     snapshot = inventory_snapshot(db)
+    history = receipt_history(db, now=now, tz=tz)
     sales, first = daily_sales(db, tz, today)
     beers = {r["id"]: dict(r) for r in db.execute("SELECT * FROM beers WHERE active=1")}
     result = []
@@ -287,7 +289,7 @@ def forecasts(db, *, now=None, tz=None):
                 row["with_scheduled_supply"] = project_with_receipts(state["volume_ml"], model["daily_ml"],
                     beer["lead_days"], beer["safety_days"], today, row["scheduled_receipts"])
         result.append(row)
-    return {"as_of": today.isoformat(), "stale_sales": stale, "unmapped_variants": snapshot["unmapped_variants"],
+    return {"as_of": today.isoformat(), "stale_sales": stale, "receipt_history": history, "unmapped_variants": snapshot["unmapped_variants"],
             "invalid_receipt_count": snapshot["invalid_receipt_count"], "forecasts": result}
 
 

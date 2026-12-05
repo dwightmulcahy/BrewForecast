@@ -89,6 +89,7 @@ const beerEditor = b => {
 async function forecasts() {
   const data = await api('forecasts');
   const warnings = [];
+  if (data.receipt_history?.completeness === 'unverified') warnings.push(data.receipt_history.warning);
   if (data.stale_sales) warnings.push('Sales synchronization is stale or has not run.');
   if (data.unmapped_variants.length) warnings.push(data.unmapped_variants.length + ' unmapped POS variants.');
   if (data.invalid_receipt_count) warnings.push('Some receipt data could not be processed.');
