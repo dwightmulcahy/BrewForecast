@@ -1,5 +1,8 @@
 """Read-only Loyverse API access with bounded retries and pagination."""
 import time
+import logging
+
+from brewforecast.logging_config import event
 
 import httpx
 
@@ -66,6 +69,7 @@ class LoyverseClient:
             try:
                 response = self.http.get(resource, params=params)
             except httpx.TransportError:
+                retry_fields = {"error_reason": "transport_failure"}
                 if attempt == 3:
                     raise LoyverseError("Loyverse connection failed", reason="transport_failure") from None
             else:
@@ -81,9 +85,12 @@ class LoyverseClient:
                     raise response_error(response)
                 if attempt == 3:
                     raise response_error(response, exhausted=True)
+                retry_fields = response_error(response).diagnostic_fields()
                 retry = response.headers.get("Retry-After", "")
                 if retry.isdecimal():
                     delay = max(delay, min(int(retry), 60))
+            event("sync_retry", logging.WARNING, resource=resource, attempt=attempt+1,
+                  retry_seconds=delay, **retry_fields)
             self.sleep(delay)
 
     def pages(self, resource, **filters):
