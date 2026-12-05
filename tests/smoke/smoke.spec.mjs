@@ -99,3 +99,19 @@ test('purchased beer configuration persists', async ({page}) => {
   await expect(details.getByLabel('Supplier',{exact:true})).toHaveValue('Synthetic supplier');
   await expect(details.getByLabel('Purchase lead (days)')).toHaveValue('4');
 });
+
+test('inventory shows POS catalog names and links to product mapping', async ({page}) => {
+  await page.route('**/api/inventory', async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    data.unmapped_variants = ['synthetic-variant-uuid'];
+    data.unmapped_products = [{variant_id:'synthetic-variant-uuid',display_name:'Synthetic Ale · Draft'}];
+    await route.fulfill({response,body:JSON.stringify(data)});
+  });
+  await page.goto('/');
+  await page.getByRole('button',{name:'Inventory',exact:true}).click();
+  await expect(page.getByText('Synthetic Ale · Draft',{exact:false})).toBeVisible();
+  await expect(page.getByText('Unmapped products',{exact:false})).toBeVisible();
+  await page.getByRole('button',{name:'Map Synthetic Ale · Draft'}).click();
+  await expect(page.getByRole('heading',{name:'Loyverse product mappings'})).toBeVisible();
+});

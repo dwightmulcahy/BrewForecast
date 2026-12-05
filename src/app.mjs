@@ -144,7 +144,13 @@ async function inventory() {
   });
   return [text('h2','Inventory'),text('p','Counts are physical baselines. Enter distribution only if it is not recorded in the POS.'),
     table(['Beer','Stock','Volume','Sixtel equivalents','Counted at'],data.stocks.map(s=>[s.name,s.stock_type,liters(s.volume_ml),s.stock_type==='draft'&&s.volume_ml!=null?(s.volume_ml/s.keg_ml).toFixed(2):null,s.counted_at])),
-    data.unmapped_variants.length ? el('p',{className:'warning',textContent:'Unmapped products: '+data.unmapped_variants.join(', ')}) : text('p','No unmapped receipts reported.'),
+    data.unmapped_variants.length ? el('section',{className:'warning'},
+      text('p','Unmapped products (POS names; IDs shown only when catalog names are unavailable):'),
+      el('ul',{},...(data.unmapped_products ?? data.unmapped_variants.map(variant_id=>({variant_id,display_name:variant_id})))
+        .map(item=>el('li',{},text('span',item.display_name+' '),
+          el('button',{type:'button',textContent:'Map product',
+            ariaLabel:'Map '+item.display_name,onclick:()=>render('POS mappings')}))))) :
+      text('p','No unmapped receipts reported.'),
     ...(choices.length ? [editor] : [text('p','Add beers before recording stock.')]),
     text('h3','Recent inventory events'),table(['Date','Beer','Stock','Event','Volume','Note'],events.map(e=>[e.occurred_at,beers.find(b=>b.id===e.beer_id)?.name,e.stock_type,e.kind,liters(e.volume_ml),e.note]))];
 }
