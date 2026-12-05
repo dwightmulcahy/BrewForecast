@@ -54,7 +54,11 @@ services:
     mem_limit: 256m
     restart: unless-stopped
     healthcheck:
-      disable: true
+      test: ["CMD", "/opt/venv/bin/python", "-m", "brewforecast.worker_health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
