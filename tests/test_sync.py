@@ -80,3 +80,68 @@ def test_invalid_lines_and_variants(tmp_path):
         synchronize(path, Client([[row]]), "receipts", now=NOW)
     with pytest.raises(LoyverseError):
         synchronize(path, Client([[{"id":"x", "updated_at":"2026-12-02T12:00:00Z", "variants":[1]}]]), "items", now=NOW)
+
+
+def test_network_fetch_allows_concurrent_database_writes(tmp_path):
+    path = tmp_path / "db"
+    initialize(path)
+
+    class WritingClient:
+        def pages(self, resource, **filters):
+            yield [receipt()]
+            with connection(path) as db:
+                db.execute("PRAGMA busy_timeout=100")
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("INSERT INTO sync_state VALUES ('items','independent')")
+                assert db.execute("SELECT count(*) FROM pos_records").fetchone()[0] == 0
+            yield [receipt()]
+
+    assert synchronize(path, WritingClient(), "receipts", now=NOW) == 2
+    with connection(path) as db:
+        assert db.execute("SELECT count(*) FROM pos_records").fetchone()[0] == 1
+        assert db.execute("SELECT watermark FROM sync_state WHERE resource='items'").fetchone()[0] == "independent"
+
+
+def test_sync_serializes_competing_callers(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    path = tmp_path / "db"
+    initialize(path)
+    entered, release, second_entered, second_started = Event(), Event(), Event(), Event()
+
+    class First:
+        def pages(self, resource, **filters):
+            entered.set()
+            assert release.wait(5)
+            yield [receipt()]
+
+    class Second:
+        def pages(self, resource, **filters):
+            second_entered.set()
+            assert "updated_at_min" in filters
+            yield [receipt()]
+
+    def second_sync():
+        second_started.set()
+        return synchronize(path, Second(), "receipts", now=NOW)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(synchronize, path, First(), "receipts", now=NOW)
+        try:
+            assert entered.wait(5)
+            second = pool.submit(second_sync)
+            assert second_started.wait(5)
+            assert not second_entered.wait(0.1)
+        finally:
+            release.set()
+        assert first.result(timeout=5) == 1
+        assert second.result(timeout=5) == 1
+
+
+def test_failed_staging_releases_lock_and_cleans_up(tmp_path):
+    path = tmp_path / "db"
+    initialize(path)
+    with pytest.raises(LoyverseError):
+        synchronize(path, Client([[receipt()], [{}]]), "receipts", now=NOW)
+    assert synchronize(path, Client([[receipt()]]), "receipts", now=NOW) == 1
+    assert all(p.name in {"db", "db-wal", "db-shm", "db.pos-sync.lock"} for p in tmp_path.iterdir())
