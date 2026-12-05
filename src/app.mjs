@@ -216,7 +216,95 @@ async function production() {
     ...equipment.map(e=>el('details',{className:'editor'},text('summary',e.name+' · '+liters(e.capacity_ml)),form('Equipment settings',[field('Capacity (mL)','capacity_ml','number',e.capacity_ml),field('Active','active','checkbox',e.active)],'Save equipment',f=>api('production/equipment/'+e.id,'PUT',{capacity_ml:Number(f.capacity_ml.value),active:f.active.checked}))))];
 }
 
-const views = {Forecasts:forecasts,Inventory:inventory,Beers:beers,'POS mappings':mappings,Production:production};
+async function historicalImport() {
+  const fields = [
+    field('Draft pint (mL)','pint_ml','number',473),
+    field('Distribution keg (mL)','keg_ml','number',19558),
+    field('Historical can (mL)','old_can_ml','number',473),
+    field('Current can (mL)','new_can_ml','number',355),
+    field('Can transition month','can_change_month','date','2026-08-01'),
+  ];
+  const file = el('input',{type:'file',accept:'.csv,.tsv,text/csv,text/tab-separated-values'});
+  file.setAttribute('aria-label','Historical sales file');
+  const source = el('textarea',{required:true,rows:8});
+  source.setAttribute('aria-label','Historical CSV or TSV');
+  const preview = el('button',{type:'submit',className:'primary',textContent:'Preview import'});
+  const commit = el('button',{type:'button',disabled:true,textContent:'Confirm import'});
+  const result = el('div');
+  const message = el('p',{role:'status'});
+  let payload = null, revision = 0;
+  const invalidate = () => {
+    revision++;
+    payload = null;
+    commit.disabled = true;
+    result.replaceChildren();
+    message.textContent = '';
+  };
+  const editor = el('form',{className:'editor'},el('div',{className:'fields'},...fields),
+    el('label',{},text('span','Choose CSV or TSV file'),file),
+    el('label',{},text('span','Or paste historical sales'),source),preview,commit,message,result);
+  editor.addEventListener('input',invalidate);
+  file.addEventListener('change',async () => {
+    invalidate();
+    const token = revision;
+    const selected = file.files[0];
+    if (!selected) return;
+    try {
+      if (selected.size > 1000000) throw new Error('File is too large.');
+      const value = await selected.text();
+      if (token === revision) source.value = value;
+    } catch (error) {
+      if (token === revision) message.textContent = error.message;
+    }
+  });
+  editor.addEventListener('submit',async event => {
+    event.preventDefault();
+    invalidate();
+    const token = revision;
+    preview.disabled = true;
+    try {
+      const f = editor.elements;
+      const data = await api('history/monthly/preview','POST',{text:source.value,
+        pint_ml:Number(f.pint_ml.value),keg_ml:Number(f.keg_ml.value),
+        old_can_ml:Number(f.old_can_ml.value),new_can_ml:Number(f.new_can_ml.value),
+        can_change_month:f.can_change_month.value});
+      if (token !== revision) return;
+      result.replaceChildren(table(['Month','Draft','Distribution kegs','Distribution cans','Can size (mL)','Total','Status'],
+        data.rows.map(r=>[r.month,liters(r.taproom_ml),liters(r.distribution_keg_ml),liters(r.distribution_can_ml),r.can_ml,liters(r.total_ml),r.status])));
+      payload = data.importable ? data.import_payload : null;
+      commit.disabled = !payload;
+      message.textContent = payload ? 'Review the preview before confirming.' : 'Conflicting months must be resolved before importing.';
+    } catch (error) {
+      if (token === revision) message.textContent = error.message;
+    } finally {
+      preview.disabled = false;
+    }
+  });
+  commit.addEventListener('click',async () => {
+    if (!payload) return;
+    const token = revision;
+    const approved = payload;
+    commit.disabled = true;
+    preview.disabled = true;
+    try {
+      const data = await api('history/monthly/import','POST',approved);
+      if (token === revision) {
+        invalidate();
+        message.textContent = 'Imported '+data.inserted+' months; '+data.unchanged+' unchanged.';
+      }
+    } catch (error) {
+      if (token === revision) {
+        message.textContent = error.message;
+        commit.disabled = false;
+      }
+    } finally {
+      preview.disabled = false;
+    }
+  });
+  return [text('h2','Historical sales import'),text('p','Preview monthly aggregate sales before importing. Financial columns are ignored. Imports do not change physical inventory.'),editor];
+}
+
+const views = {Forecasts:forecasts,Inventory:inventory,Beers:beers,'POS mappings':mappings,Production:production,'Historical import':historicalImport};
 const nav = el('nav',{className:'tabs',ariaLabel:'Brewery operations'});
 for (const name of Object.keys(views)) nav.append(el('button',{type:'button',textContent:name,onclick:()=>render(name)}));
 nav.append(el('button',{type:'button',textContent:'Refresh',onclick:()=>render(current)}));
