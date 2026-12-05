@@ -7,12 +7,12 @@ from datetime import datetime, timezone
 
 LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
 FIELDS = {"method", "route", "status", "duration_ms", "outcome", "resource",
-          "records", "job", "error_type", "error_code", "error_reason", "event_id", "beer_id", "stock_type",
+          "records", "page", "page_records", "attempt", "retry_seconds", "mode", "job", "error_type", "error_code", "error_reason", "event_id", "beer_id", "stock_type",
           "kind", "batch_id", "batch_status", "equipment_id", "draft_ml",
           "can_ml", "volume_ml", "schema_version"}
 EVENTS = {"app_start", "app_stop", "startup_failed", "http_request",
           "worker_start", "worker_stop", "worker_locked", "job_result",
-          "sync_resource", "notification_result", "inventory_recorded",
+          "sync_resource", "sync_progress", "sync_retry", "notification_result", "inventory_recorded",
           "batch_created", "batch_rescheduled", "batch_progress",
           "batch_completed", "equipment_updated", "backup_result"}
 LOG = logging.getLogger("brewforecast")
