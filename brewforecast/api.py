@@ -13,7 +13,8 @@ from fastapi.staticfiles import StaticFiles
 
 from brewforecast.auth import authorized
 from brewforecast.catalog import catalog_router
-from brewforecast.db import initialize, ready, SCHEMA_VERSION
+from brewforecast.db import initialize, ready, SCHEMA_VERSION, connection
+from brewforecast.import_diagnostics import receipt_history
 from brewforecast.logging_config import configure_logging, event
 from brewforecast.inventory import inventory_router
 from brewforecast.forecast import forecast_router
@@ -112,6 +113,12 @@ def create_app(database=None, *, public=None, credentials=None):
     @app.get("/api/about")
     def about():
         return {"started_at": started_at}
+
+    @app.get("/api/pos/history")
+    def pos_history():
+        with connection(database) as db:
+            db.execute("BEGIN")
+            return receipt_history(db)
 
     app.include_router(catalog_router(database))
     app.include_router(inventory_router(database))
