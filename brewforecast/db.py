@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 
 @contextmanager
@@ -145,6 +145,12 @@ def initialize(path):
             )""")
             db.execute("INSERT INTO forecast_settings VALUES (1,1)")
             db.execute("PRAGMA user_version = 10")
+
+        if version < 11:
+            db.execute("ALTER TABLE beers ADD COLUMN supply_type TEXT NOT NULL DEFAULT 'house_brewed' CHECK(supply_type IN ('house_brewed','purchased'))")
+            db.execute("ALTER TABLE beers ADD COLUMN supplier TEXT NOT NULL DEFAULT ''")
+            db.execute("ALTER TABLE beers ADD COLUMN purchase_lead_days INTEGER NOT NULL DEFAULT 7 CHECK(purchase_lead_days BETWEEN 0 AND 365)")
+            db.execute("PRAGMA user_version = 11")
 
 
 def ready(path):
