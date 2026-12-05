@@ -102,6 +102,8 @@ async function forecasts() {
       ['Reorder level', f.reorder_ml == null ? null : liters(f.reorder_ml)], ['Backtest MAE', f.forecast ? liters(f.forecast.backtest_mae_ml) : null],
       ['Demand model', f.forecast?.method === 'annual_weekday' ? 'Annual and weekday pattern (calendar-day projection)' : f.forecast?.method === 'annual_seasonal' ? 'Annual seasonal pattern (calendar-month projection)' : f.forecast?.method === 'weekday' ? 'Weekday pattern (day-by-day stock projection)' : f.forecast?.method ?? null],
     ].flatMap(([k,v]) => [text('dt',k),text('dd',v)])),
+    ...Object.entries(f.channel_forecasts ?? {}).map(([channel,detail])=>text('p',
+      ({draft:'Taproom draft',distribution:'Distribution kegs',can:'Packaged cans'})[channel]+': '+(detail.forecast ? liters(detail.forecast.daily_ml)+' / day' : detail.status.replaceAll('_',' ')))),
     text('p', f.provisional ? 'Provisional: incomplete or stale data.' : 'Historical stock availability may be incomplete.'),
     ...(f.with_scheduled_supply?.stockout_date ? [text('p','Conditional stockout with scheduled supply: '+f.with_scheduled_supply.stockout_date),text('p','Conditional brew date: '+f.with_scheduled_supply.brew_date)] : []),
     ...(f.scheduled_receipts??[]).map(r=>text('p','Planned receipt: '+r.ready_date+' · '+liters(r.volume_ml)))));
