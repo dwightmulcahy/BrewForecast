@@ -1,0 +1,54 @@
+from calendar import monthrange
+from datetime import date
+
+import pytest
+from fastapi.testclient import TestClient
+
+from brewforecast.api import create_app
+from brewforecast.historical_backtest import evaluate_channel, metrics
+
+
+def sample():
+    return [dict(month=f"{year}-{month:02d}-01",
+                 taproom_pints=monthrange(year,month)[1]*(6 if month <= 6 else 1),
+                 distribution_kegs=0,distribution_cans=0,pint_ml=473,keg_ml=19558,can_ml=355)
+            for year in (2022,2023,2024,2025) for month in range(1,13)]
+
+
+def test_metrics():
+    result = metrics([100,200],[80,240])
+    assert result == pytest.approx({"observations":2,"mae_ml":30,"bias_ml":10,"wape_pct":20})
+    assert metrics([0,0],[10,20])["wape_pct"] is None
+
+
+def test_rolling_comparison():
+    rows = sample()
+    cutoff = date(2025,1,1)
+    result = evaluate_channel(rows,cutoff,"taproom")
+    assert result["status"] == "available"
+    assert result["months"] == [f"2024-{m:02d}-01" for m in range(1,13)]
+    assert result["preferred_model"] == "historical_seasonal"
+    assert result["models"]["recent_daily_rate"]["observations"] == 12
+    assert result["models"]["historical_seasonal"]["observations"] == 12
+    assert evaluate_channel(rows[:36],cutoff,"taproom") == result
+    assert evaluate_channel(rows, date(2024,3,1),"taproom")["status"] == "insufficient_history"
+    assert evaluate_channel(rows,cutoff,"distribution_keg")["models"] is None
+    assert evaluate_channel([],cutoff,"taproom")["months"] == []
+    missing = [r for r in rows if r["month"] != "2024-02-01"]
+    months = evaluate_channel(missing,cutoff,"taproom")["months"]
+    assert months == ["2024-01-01"]+[f"2024-{m:02d}-01" for m in range(6,13)]
+
+
+def test_api(tmp_path):
+    auth=("admin","test")
+    endpoint="/api/history/monthly/backtest"
+    with TestClient(create_app(tmp_path/"db",credentials=auth)) as client:
+        assert client.get(endpoint).status_code == 401
+        assert client.get(endpoint+"?as_of=9999-01-01",auth=auth).status_code == 422
+        assert client.post("/api/history/monthly/import",auth=auth,
+            headers={"X-BrewForecast-Request":"1"},json={"rows":sample()}).status_code == 200
+        result=client.get(endpoint+"?as_of=2025-01-01",auth=auth).json()
+        assert result["scope"] == "aggregate_monthly_sales"
+        assert result["validation"] == "rolling_one_month_ahead"
+        assert result["profiles"]["taproom"]["preferred_model"] == "historical_seasonal"
+        assert client.get(endpoint,auth=auth).status_code == 200

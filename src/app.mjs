@@ -307,7 +307,7 @@ async function historicalImport() {
 }
 
 async function historicalDashboard() {
-  const [rows, seasonal] = await Promise.all([api('history/monthly'),api('history/monthly/seasonality')]);
+  const [rows, seasonal, backtest] = await Promise.all([api('history/monthly'),api('history/monthly/seasonality'),api('history/monthly/backtest')]);
   const channels = [['taproom','Taproom draft','taproom_ml'],['distribution_keg','Distribution kegs','distribution_keg_ml'],['distribution_can','Distribution cans','distribution_can_ml']];
   const nodes = [text('h2','Historical sales dashboard'),text('p','Monthly aggregate sold volumes, not inventory or beer-specific demand. Missing months are not zero sales.')];
   if (!rows.length) return [...nodes,text('p','Import historical sales to see trends.')];
@@ -332,6 +332,18 @@ async function historicalDashboard() {
     const profile=seasonal.profiles[key];
     nodes.push(text('h4',label),text('p',profile.factors?'Years: '+profile.years.join(', '):'Unavailable: '+profile.status.replaceAll('_',' ')));
     if (profile.factors) nodes.push(table(['Month','Demand factor'],profile.factors.map((factor,i)=>[String(i+1).padStart(2,'0'),factor.toFixed(2)+'×'])));
+  }
+  nodes.push(text('h3','Historical forecast accuracy'),text('p','Rolling one-month-ahead validation on identical observed months. Positive bias means overprediction. This evaluates aggregate monthly models, not individual beer forecasts.'));
+  for (const [key,label] of channels) {
+    const report=backtest.profiles[key];
+    nodes.push(text('h4',label));
+    if (!report.models) {
+      nodes.push(text('p','Insufficient comparable months for backtesting.'));
+    } else {
+      nodes.push(text('p','Preferred model: '+report.preferred_model.replaceAll('_',' ')),
+        table(['Model','Months','MAE','WAPE','Bias'],Object.entries(report.models).map(([name,m])=>[
+          name.replaceAll('_',' '),m.observations,liters(m.mae_ml),m.wape_pct===null?'Unavailable':m.wape_pct.toFixed(1)+'%',liters(m.bias_ml)])));
+    }
   }
   return nodes;
 }

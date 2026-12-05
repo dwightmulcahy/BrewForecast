@@ -10,6 +10,7 @@ from brewforecast.db import connection
 from brewforecast.monthly_csv import CsvPreview, parse_monthly_csv
 from brewforecast.packaging import effective_packaging
 from brewforecast.historical_seasonality import historical_profiles
+from brewforecast.historical_backtest import historical_backtest
 
 TZ = ZoneInfo("America/Costa_Rica")
 
@@ -67,6 +68,16 @@ def monthly_history_router(database):
             raise HTTPException(422, "Seasonality cutoff cannot be in the future")
         with connection(database) as db:
             return {"as_of": cutoff.isoformat(), "profiles": historical_profiles(db, cutoff)}
+
+    @router.get("/backtest")
+    def backtest(as_of: date | None = None):
+        today = datetime.now(TZ).date()
+        cutoff = as_of or today
+        if cutoff > today:
+            raise HTTPException(422, "Backtest cutoff cannot be in the future")
+        with connection(database) as db:
+            return {"as_of": cutoff.isoformat(), "profiles": historical_backtest(db, cutoff),
+                    "scope": "aggregate_monthly_sales", "validation": "rolling_one_month_ahead"}
 
     @router.post("/preview")
     def preview(request: CsvPreview):
