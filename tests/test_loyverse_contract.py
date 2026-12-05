@@ -1,0 +1,72 @@
+from datetime import datetime, timezone
+import json
+
+import httpx
+import pytest
+
+from brewforecast.db import connection, initialize
+from brewforecast.loyverse import LoyverseClient, LoyverseError
+from brewforecast.sync import synchronize
+
+NOW = datetime(2026, 12, 4, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize("resource", ["stores", "categories", "items", "receipts"])
+def test_resource_parameters(tmp_path, resource):
+    path = tmp_path / "db"
+    initialize(path)
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        assert request.method == "GET"
+        assert request.url.path == "/v1.0/" + resource
+        params = request.url.params
+        assert "updated_at_max" in params
+        if resource in {"items", "receipts"}:
+            assert params["limit"] == "250"
+        else:
+            assert "limit" not in params
+            assert "cursor" not in params
+        if resource != "receipts":
+            assert params["show_deleted"] == "true"
+        else:
+            assert "show_deleted" not in params
+        return httpx.Response(200, json={resource: []})
+
+    with LoyverseClient("test", transport=httpx.MockTransport(handler)) as client:
+        synchronize(path, client, resource, now=NOW)
+        synchronize(path, client, resource, now=NOW)
+    assert "updated_at_min" not in requests[0].url.params
+    assert requests[1].url.params["updated_at_min"] == "2026-12-03T23:55:00.000000+00:00"
+
+
+def test_unexpected_catalog_cursor():
+    with LoyverseClient("test", transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json={"stores": [], "cursor": "unexpected"})
+    )) as client:
+        with pytest.raises(LoyverseError, match="Unexpected cursor"):
+            list(client.pages("stores"))
+
+
+def test_out_of_window_and_interrupted_sync_preserve_existing_data(tmp_path):
+    path = tmp_path / "db"
+    initialize(path)
+    record = {"receipt_number": "R1", "receipt_type": "SALE",
+              "updated_at": "2026-12-03T23:00:00Z", "line_items": []}
+    response = {"receipts": [record]}
+    with LoyverseClient("test", transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json=response)
+    )) as client:
+        assert synchronize(path, client, "receipts", now=NOW) == 1
+        response["receipts"] = [
+            {**record, "cancelled_at": "2026-12-04T00:00:00Z", "updated_at": "2026-12-04T00:00:00Z"},
+            {**record, "receipt_number": "R2", "updated_at": "2026-12-04T00:00:01Z"},
+        ]
+        with pytest.raises(LoyverseError, match="upper bound"):
+            synchronize(path, client, "receipts", now=NOW)
+    with connection(path) as db:
+        rows = db.execute("SELECT payload FROM pos_records").fetchall()
+        assert len(rows) == 1
+        assert json.loads(rows[0][0])["cancelled_at"] is None
+        assert db.execute("SELECT watermark FROM sync_state").fetchone()[0] == "2026-12-04T00:00:00.000000+00:00"
