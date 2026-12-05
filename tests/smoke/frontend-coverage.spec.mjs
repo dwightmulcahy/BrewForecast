@@ -8,12 +8,27 @@ test('dashboard coverage across operational workflows', async ({page}) => {
   const batch={id:1,batch_key:'test',beer_id:1,brew_date:'2026-12-05',transfer_date:'2026-12-20',ready_date:'2026-12-26',brewhouse_id:1,fermenter_id:2,brite_id:3,draft_ml:700000,can_ml:0,status:'planned'};
   let beers=[beer], batches=[batch], variants=[{variant_id:'v',item_name:'Pint',variant:{sku:'IPA'},mapping:null}];
   let fail=false, writes=[];
+  let eventRecord={id:1,revision:1,event_key:'synthetic-count',beer_id:1,stock_type:'draft',
+    kind:'count',volume_ml:19558,note:'test',occurred_at:'2026-12-01',deleted_at:null};
   await page.route('**/api/**',async route=>{
     const req=route.request(), path=new URL(req.url()).pathname.slice(5), method=req.method();
     let data={};
     if(method!=='GET'){
       const body=req.postDataJSON(); writes.push({path,method,body});
       if(fail){fail=false;return route.fulfill({status:409,json:{detail:'Test conflict'}});}
+      if(path==='inventory/events/1/preview') return route.fulfill({json:{impact:[
+        {name:'IPA',stock_type:'draft',before_ml:19558,after_ml:body.event?39116:0}]}});
+      if(path==='inventory/events/1' && method==='PUT'){
+        eventRecord={...eventRecord,revision:eventRecord.revision+1,
+          volume_ml:Math.round(Number(body.event.quantity)*(body.event.unit==='sixtel'?19558:1)),
+          note:body.event.note};
+      }
+      if(path==='inventory/events/1' && method==='DELETE'){
+        eventRecord={...eventRecord,revision:eventRecord.revision+1,deleted_at:'2026-12-06'};
+      }
+      if(path==='inventory/events/1/restore'){
+        eventRecord={...eventRecord,revision:eventRecord.revision+1,deleted_at:null};
+      }
       if(path==='beers/1') beers=[{...beer,...body}];
       if(path==='pos/mappings/v') variants[0].mapping={...body};
       if(path==='pos/mappings/v/correct') variants[0].mapping={...body.replacement};
@@ -23,7 +38,7 @@ test('dashboard coverage across operational workflows', async ({page}) => {
     }
     if(path==='beers') data=beers;
     if(path==='inventory') data={stocks:[{...beer,stock_type:'draft',volume_ml:19558,counted_at:'2026-12-01'}],unmapped_variants:['v']};
-    if(path==='inventory/events') data=[{beer_id:1,stock_type:'draft',kind:'count',volume_ml:19558,note:'test',occurred_at:'2026-12-01'}];
+    if(path==='inventory/events') data=[eventRecord];
     if(path==='history/packaging') data=[{effective_month:'0001-01-01',pint_ml:473,keg_ml:19558,can_ml:473},{effective_month:'2026-08-01',pint_ml:473,keg_ml:19558,can_ml:355}];
     if(path==='pos/variants') data=variants;
     if(path==='production/equipment') data=equipment;
@@ -48,7 +63,7 @@ test('dashboard coverage across operational workflows', async ({page}) => {
   expect(writes.at(-1).body.active).toBe(false);
   beers=[beer];
   await tab('Inventory','Inventory');
-  const inv=page.locator('form');
+  const inv=page.locator('form').first();
   await inv.getByLabel('Event',{exact:true}).selectOption('waste');
   await inv.getByLabel('Quantity',{exact:true}).fill('0.1');
   await inv.getByLabel('Reason / reference').fill('test');
@@ -62,6 +77,22 @@ test('dashboard coverage across operational workflows', async ({page}) => {
   expect(first.quantity).toBe('0.1');
   expect(first.unit).toBe('sixtel');
   expect(first.kind).toBe('waste');
+  let row=page.locator('table').last().getByRole('row').filter({hasText:'test'});
+  await row.getByRole('button',{name:'Edit inventory event #1'}).click();
+  const editEvent=page.locator('details.editor').filter({hasText:'Edit event #1'});
+  await editEvent.getByLabel('Unit',{exact:true}).selectOption('sixtel');
+  await editEvent.getByLabel('Quantity',{exact:true}).fill('2');
+  page.once('dialog',dialog=>dialog.accept());
+  await editEvent.getByRole('button',{name:'Save changes'}).click();
+  await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
+  row=page.locator('table').last().getByRole('row').filter({hasText:'test'});
+  page.once('dialog',dialog=>dialog.dismiss());
+  await row.getByRole('button',{name:'Delete inventory event #1'}).click();
+  page.once('dialog',dialog=>dialog.accept());
+  await row.getByRole('button',{name:'Delete inventory event #1'}).click();
+  row=page.locator('table').last().getByRole('row').filter({hasText:'test'});
+  page.once('dialog',dialog=>dialog.accept());
+  await row.getByRole('button',{name:'Restore inventory event #1'}).click();
   await tab('POS mappings','Loyverse product mappings');
   await page.getByLabel('Beer',{exact:true}).selectOption('1');
   await page.getByRole('button',{name:'Save mapping'}).click();
