@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 
 @contextmanager
@@ -137,6 +137,14 @@ def initialize(path):
             db.executemany("INSERT INTO packaging_settings VALUES (?,?,?,?)",
                            [("0001-01-01",473,19558,473),("2026-08-01",473,19558,355)])
             db.execute("PRAGMA user_version = 9")
+
+        if version < 10:
+            db.execute("""CREATE TABLE forecast_settings (
+                id INTEGER PRIMARY KEY CHECK(id=1),
+                include_keg_distribution INTEGER NOT NULL CHECK(include_keg_distribution IN (0,1))
+            )""")
+            db.execute("INSERT INTO forecast_settings VALUES (1,1)")
+            db.execute("PRAGMA user_version = 10")
 
 
 def ready(path):

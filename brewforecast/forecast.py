@@ -9,6 +9,7 @@ from statistics import mean
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter
+from pydantic import BaseModel, ConfigDict, StrictBool
 
 from brewforecast.db import connection
 from brewforecast.inventory import inventory_snapshot
@@ -344,8 +345,30 @@ def forecasts(db, *, now=None, tz=None):
             "invalid_receipt_count": snapshot["invalid_receipt_count"], "forecasts": result}
 
 
+class ForecastSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    include_keg_distribution: StrictBool
+
+
+def read_forecast_settings(db):
+    return {"include_keg_distribution": bool(db.execute(
+        "SELECT include_keg_distribution FROM forecast_settings WHERE id=1").fetchone()[0])}
+
+
 def forecast_router(database):
     router = APIRouter(prefix="/api")
+
+    @router.get("/forecast/settings")
+    def get_settings():
+        with connection(database) as db:
+            return read_forecast_settings(db)
+
+    @router.put("/forecast/settings")
+    def update_settings(settings: ForecastSettings):
+        with connection(database) as db:
+            db.execute("UPDATE forecast_settings SET include_keg_distribution=? WHERE id=1",
+                       (settings.include_keg_distribution,))
+        return settings.model_dump()
 
     @router.get("/forecasts")
     def get_forecasts():
