@@ -15,7 +15,8 @@ from brewforecast.inventory import inventory_snapshot
 from brewforecast.import_diagnostics import receipt_history
 from brewforecast.loyverse import LoyverseError
 from brewforecast.sync import timestamp
-from brewforecast.seasonal import seasonal_candidate, project_monthly, combined_candidate, project_combined
+from brewforecast.seasonal import seasonal_candidate, project_monthly, combined_candidate, project_combined, project_calendar
+from brewforecast.hybrid import hybrid_candidate
 
 WINDOWS = (7, 30, 90)
 MIN_DAYS = 14
@@ -34,7 +35,7 @@ def weekday_estimate(history, target):
     return mean(matching) if len(matching) >= 3 else estimate([v for _, v in history], "30")
 
 
-def select_model(values, dates=None, today=None, *, annual_history=()):
+def select_model(values, dates=None, today=None, *, annual_history=(), monthly_rows=(), historical_channel=None):
     if len(values) < MIN_DAYS:
         return None
     methods = ("30", "7", "90", "weighted")
@@ -60,10 +61,15 @@ def select_model(values, dates=None, today=None, *, annual_history=()):
         if candidate is not None:
             combined, errors["annual_weekday"] = candidate
             methods += ("annual_weekday",)
+    if monthly_rows and historical_channel and len(history) >= 56 and today is not None:
+        candidate = hybrid_candidate(history, monthly_rows, history[-28:], today, historical_channel)
+        if candidate is not None:
+            hybrid, errors['historical_hybrid'] = candidate
+            methods += ('historical_hybrid',)
     method = min(methods, key=errors.get)
     profile = [weekday_estimate(history, today + timedelta(days=i)) for i in range(7)] if method == "weekday" else None
     monthly = monthly if method == "annual_seasonal" else None
-    combined = combined if method == "annual_weekday" else None
+    combined = hybrid if method == "historical_hybrid" else combined if method == "annual_weekday" else None
     daily = (combined[today.month - 1][today.weekday()] if combined is not None else
              monthly[today.month - 1] if monthly is not None else
              mean(profile) if profile is not None else estimate(values, method))
@@ -229,6 +235,15 @@ def eligible_days(db, beer_id, stock_type, sales, start, today, tz, *, dates=Non
     return values, excluded
 
 
+def project_profile(stock, model, lead, safety, today, receipts=()):
+    profile = model["month_weekday_profile_ml"]
+    if model["method"] == "historical_hybrid":
+        return project_calendar(stock, lambda day: profile[day.month - 1][day.weekday()],
+                                any(any(row) for row in profile), lead, safety, today,
+                                receipts, method="historical_hybrid")
+    return project_combined(stock, profile, lead, safety, today, receipts)
+
+
 def forecasts(db, *, now=None, tz=None):
     now = now or datetime.now(timezone.utc)
     tz = tz or ZoneInfo(os.environ.get("TZ", "America/Costa_Rica"))
@@ -236,6 +251,7 @@ def forecasts(db, *, now=None, tz=None):
     snapshot = inventory_snapshot(db)
     history = receipt_history(db, now=now, tz=tz)
     sales, first = daily_sales(db, tz, today)
+    monthly_rows = [dict(r) for r in db.execute('SELECT * FROM monthly_sales ORDER BY month')]
     beers = {r["id"]: dict(r) for r in db.execute("SELECT * FROM beers WHERE active=1")}
     result = []
     watermark = snapshot["receipt_watermark"]
@@ -264,14 +280,18 @@ def forecasts(db, *, now=None, tz=None):
             annual_dates = []
             annual_values, _ = eligible_days(db, beer["id"], stock_type, combined, annual_start, today, tz, dates=annual_dates)
             annual_history = list(zip(annual_dates, annual_values))
-        model = select_model(values, dates, today, annual_history=annual_history)
+        # The aggregate taproom profile is applicable only to draft-only demand.
+        # Do not use distribution-can totals as a proxy for all packaged sales.
+        historical_channel = 'taproom' if stock_type == 'draft' and not sales[(beer['id'], 'distribution')] else None
+        model = select_model(values, dates, today, annual_history=annual_history,
+                             monthly_rows=monthly_rows, historical_channel=historical_channel)
         row = {"beer_id": beer["id"], "name": beer["name"], "stock_type": stock_type,
                "stock_ml": state["volume_ml"], "keg_ml": beer["keg_ml"],
                "excluded_stockout_days": excluded, "history_quality": "partial",
                "forecast": model, "status": "insufficient_history"}
         if model:
             if model["month_weekday_profile_ml"] is not None:
-                row.update(project_combined(state["volume_ml"], model["month_weekday_profile_ml"], beer["lead_days"], beer["safety_days"], today))
+                row.update(project_profile(state["volume_ml"], model, beer["lead_days"], beer["safety_days"], today))
             elif model["monthly_profile_ml"] is not None:
                 row.update(project_monthly(state["volume_ml"], model["monthly_profile_ml"], beer["lead_days"], beer["safety_days"], today))
             elif model["daily_profile_ml"] is not None:
@@ -289,7 +309,7 @@ def forecasts(db, *, now=None, tz=None):
                                      for r in incoming if r[stock_type + "_ml"] > 0]
         if model:
             if model["month_weekday_profile_ml"] is not None:
-                row["with_scheduled_supply"] = project_combined(state["volume_ml"], model["month_weekday_profile_ml"],
+                row["with_scheduled_supply"] = project_profile(state["volume_ml"], model,
                     beer["lead_days"], beer["safety_days"], today, row["scheduled_receipts"])
             elif model["monthly_profile_ml"] is not None:
                 row["with_scheduled_supply"] = project_monthly(state["volume_ml"], model["monthly_profile_ml"],
