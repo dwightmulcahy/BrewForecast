@@ -6,7 +6,7 @@ import pytest
 
 from brewforecast.db import connection, initialize
 from brewforecast.loyverse import LoyverseClient, LoyverseError
-from brewforecast.sync import synchronize
+from brewforecast.sync import synchronize, api_timestamp
 
 NOW = datetime(2026, 12, 4, tzinfo=timezone.utc)
 
@@ -22,7 +22,7 @@ def test_resource_parameters(tmp_path, resource):
         assert request.method == "GET"
         assert request.url.path == "/v1.0/" + resource
         params = request.url.params
-        assert "updated_at_max" in params
+        assert params["updated_at_max"] == "2026-12-04T00:00:00.000Z"
         if resource in {"items", "receipts"}:
             assert params["limit"] == "250"
         else:
@@ -38,7 +38,7 @@ def test_resource_parameters(tmp_path, resource):
         synchronize(path, client, resource, now=NOW)
         synchronize(path, client, resource, now=NOW)
     assert "updated_at_min" not in requests[0].url.params
-    assert requests[1].url.params["updated_at_min"] == "2026-12-03T23:55:00.000000+00:00"
+    assert requests[1].url.params["updated_at_min"] == "2026-12-03T23:55:00.000Z"
 
 
 def test_unexpected_catalog_cursor():
@@ -70,3 +70,17 @@ def test_out_of_window_and_interrupted_sync_preserve_existing_data(tmp_path):
         assert len(rows) == 1
         assert json.loads(rows[0][0])["cancelled_at"] is None
         assert db.execute("SELECT watermark FROM sync_state").fetchone()[0] == "2026-12-04T00:00:00.000000+00:00"
+
+
+def test_wire_timestamp_and_watermark_precision(tmp_path):
+    assert api_timestamp("2026-12-04T01:00:00.123999+01:00") == "2026-12-04T00:00:00.123Z"
+    path = tmp_path / "db"
+    initialize(path)
+    now = datetime(2026,12,4,0,0,0,123999,tzinfo=timezone.utc)
+    def handler(request):
+        assert request.url.params["updated_at_max"] == "2026-12-04T00:00:00.123Z"
+        return httpx.Response(200,json={"stores":[{"id":"test","updated_at":"2026-12-04T00:00:00.123Z"}]})
+    with LoyverseClient("test",transport=httpx.MockTransport(handler)) as client:
+        assert synchronize(path,client,"stores",now=now) == 1
+    with connection(path) as db:
+        assert db.execute("SELECT watermark FROM sync_state").fetchone()[0] == "2026-12-04T00:00:00.123000+00:00"
