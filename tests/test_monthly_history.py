@@ -54,6 +54,7 @@ def test_schema_upgrade(tmp_path):
     database = tmp_path / "db"
     initialize(database)
     with connection(database) as db:
+        db.execute("DROP TABLE forecast_settings")
         db.execute("DROP TABLE packaging_settings")
         db.execute("DROP TABLE monthly_sales")
         db.execute("PRAGMA user_version = 7")
@@ -61,6 +62,6 @@ def test_schema_upgrade(tmp_path):
     initialize(database)
     initialize(database)
     with connection(database) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 9
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 10
         assert db.execute("SELECT name FROM beers").fetchone()[0] == "Test"
         assert db.execute("SELECT COUNT(*) FROM monthly_sales").fetchone()[0] == 0
