@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 
 @contextmanager
@@ -115,6 +115,18 @@ def initialize(path):
                 reason TEXT NOT NULL, changed_at TEXT NOT NULL
             )""")
             db.execute("PRAGMA user_version = 7")
+        if version < 8:
+            db.execute("""CREATE TABLE monthly_sales (
+                month TEXT PRIMARY KEY NOT NULL,
+                taproom_pints INTEGER NOT NULL CHECK(taproom_pints >= 0),
+                distribution_kegs INTEGER NOT NULL CHECK(distribution_kegs >= 0),
+                distribution_cans INTEGER NOT NULL CHECK(distribution_cans >= 0),
+                pint_ml INTEGER NOT NULL CHECK(pint_ml > 0),
+                keg_ml INTEGER NOT NULL CHECK(keg_ml > 0),
+                can_ml INTEGER NOT NULL CHECK(can_ml > 0),
+                imported_at TEXT NOT NULL
+            )""")
+            db.execute("PRAGMA user_version = 8")
 
 
 def ready(path):
