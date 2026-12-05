@@ -82,17 +82,25 @@ test('dashboard coverage across operational workflows', async ({page}) => {
   const editEvent=page.locator('details.editor').filter({hasText:'Edit event #1'});
   await editEvent.getByLabel('Unit',{exact:true}).selectOption('sixtel');
   await editEvent.getByLabel('Quantity',{exact:true}).fill('2');
-  page.once('dialog',dialog=>dialog.accept());
-  await editEvent.getByRole('button',{name:'Save changes'}).click();
+  await Promise.all([
+    page.waitForEvent('dialog').then(dialog=>dialog.accept()),
+    editEvent.getByRole('button',{name:'Save changes'}).click(),
+  ]);
   await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
   row=page.locator('table').last().getByRole('row').filter({hasText:'test'});
-  page.once('dialog',dialog=>dialog.dismiss());
-  await row.getByRole('button',{name:'Delete inventory event #1'}).click();
-  page.once('dialog',dialog=>dialog.accept());
-  await row.getByRole('button',{name:'Delete inventory event #1'}).click();
+  await Promise.all([
+    page.waitForEvent('dialog').then(dialog=>dialog.dismiss()),
+    row.getByRole('button',{name:'Delete inventory event #1'}).click(),
+  ]);
+  await Promise.all([
+    page.waitForEvent('dialog').then(dialog=>dialog.accept()),
+    row.getByRole('button',{name:'Delete inventory event #1'}).click(),
+  ]);
   row=page.locator('table').last().getByRole('row').filter({hasText:'test'});
-  page.once('dialog',dialog=>dialog.accept());
-  await row.getByRole('button',{name:'Restore inventory event #1'}).click();
+  await Promise.all([
+    page.waitForEvent('dialog').then(dialog=>dialog.accept()),
+    row.getByRole('button',{name:'Restore inventory event #1'}).click(),
+  ]);
   await tab('POS mappings','Loyverse product mappings');
   await page.getByLabel('Beer',{exact:true}).selectOption('1');
   await page.getByRole('button',{name:'Save mapping'}).click();
