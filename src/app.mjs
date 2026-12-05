@@ -304,7 +304,37 @@ async function historicalImport() {
   return [text('h2','Historical sales import'),text('p','Preview monthly aggregate sales before importing. Financial columns are ignored. Imports do not change physical inventory.'),editor];
 }
 
-const views = {Forecasts:forecasts,Inventory:inventory,Beers:beers,'POS mappings':mappings,Production:production,'Historical import':historicalImport};
+async function historicalDashboard() {
+  const [rows, seasonal] = await Promise.all([api('history/monthly'),api('history/monthly/seasonality')]);
+  const channels = [['taproom','Taproom draft','taproom_ml'],['distribution_keg','Distribution kegs','distribution_keg_ml'],['distribution_can','Distribution cans','distribution_can_ml']];
+  const nodes = [text('h2','Historical sales dashboard'),text('p','Monthly aggregate sold volumes, not inventory or beer-specific demand. Missing months are not zero sales.')];
+  if (!rows.length) return [...nodes,text('p','Import historical sales to see trends.')];
+  const byMonth = new Map(rows.map(r=>[r.month,r]));
+  const years = [...new Set(rows.map(r=>r.month.slice(0,4)))].sort();
+  const total = rows.reduce((sum,r)=>sum+r.total_ml,0);
+  nodes.push(text('p',rows.length+' imported months · '+liters(total)+' total sold volume'));
+  nodes.push(text('h3','Annual volumes (imported months only)'),table(['Year','Months',...channels.map(c=>c[1]),'Total'],years.map(year=>{
+    const group = rows.filter(r=>r.month.startsWith(year+'-'));
+    return [year,group.length,...channels.map(c=>liters(group.reduce((sum,r)=>sum+r[c[2]],0))),liters(group.reduce((sum,r)=>sum+r.total_ml,0))];
+  })));
+  const previous = row=>byMonth.get(String(Number(row.month.slice(0,4))-1)+row.month.slice(4));
+  const yoy = row=> {
+    const prior=previous(row);
+    return !prior || prior.total_ml===0 ? 'Not comparable' : ((row.total_ml/prior.total_ml-1)*100).toFixed(1)+'%';
+  };
+  nodes.push(text('h3','Monthly sales and year-over-year comparison'),table(['Month',...channels.map(c=>c[1]),'Total','YoY total'],rows.map(r=>[r.month.slice(0,7),...channels.map(c=>liters(r[c[2]])),liters(r.total_ml),yoy(r)])));
+  const maximum = Math.max(1,...rows.map(r=>r.total_ml));
+  nodes.push(text('h3','Monthly volume trend'),el('div',{className:'editor'},...rows.map(r=>el('div',{},text('span',r.month.slice(0,7)+' · '+liters(r.total_ml)),el('meter',{min:0,max:maximum,value:r.total_ml,ariaLabel:r.month.slice(0,7)+' sold volume'})))));
+  nodes.push(text('h3','Historical seasonal factors'),text('p','1.00 = normal demand. Profiles use complete years only; factors are not standalone beer forecasts.'));
+  for (const [key,label] of channels) {
+    const profile=seasonal.profiles[key];
+    nodes.push(text('h4',label),text('p',profile.factors?'Years: '+profile.years.join(', '):'Unavailable: '+profile.status.replaceAll('_',' ')));
+    if (profile.factors) nodes.push(table(['Month','Demand factor'],profile.factors.map((factor,i)=>[String(i+1).padStart(2,'0'),factor.toFixed(2)+'×'])));
+  }
+  return nodes;
+}
+
+const views = {Forecasts:forecasts,Inventory:inventory,Beers:beers,'POS mappings':mappings,Production:production,'Historical import':historicalImport,'Historical sales':historicalDashboard};
 const nav = el('nav',{className:'tabs',ariaLabel:'Brewery operations'});
 for (const name of Object.keys(views)) nav.append(el('button',{type:'button',textContent:name,onclick:()=>render(name)}));
 nav.append(el('button',{type:'button',textContent:'Refresh',onclick:()=>render(current)}));
