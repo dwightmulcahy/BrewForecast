@@ -8,6 +8,7 @@ from threading import Event
 import time
 
 from brewforecast.db import initialize
+from brewforecast.runtime_identity import validate_runtime
 from brewforecast.worker_status import WorkerStatus, status_path
 from brewforecast.automatic_backup import run_backup
 from brewforecast.sync_cli import main as sync
@@ -60,6 +61,7 @@ def run(stop, env=os.environ, clock=time.monotonic, sync_job=sync, email_job=not
 
 def main():
     database = os.environ.get("BREWFORECAST_DB","data/brewforecast.sqlite3")
+    validate_runtime(database)
     initialize(database)
     lock_path = Path(database).with_suffix(".worker.lock")
     with lock_path.open("a") as lock:
