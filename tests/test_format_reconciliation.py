@@ -35,7 +35,7 @@ def test_reconciliation_preserves_history_and_rejects_stale_preview(tmp_path):
             assert [r["volume_ml"] for r in rows] == [19558, 20000, 0]
             assert json.loads(rows[1]["note"])["before"]["can_inventory_mode"] == "separate"
             assert db.execute("SELECT COUNT(*) FROM product_mappings").fetchone()[0] == 1
-        assert client.delete(f"/api/inventory/events/{rows[1]['id']}",
+        assert client.request("DELETE", f"/api/inventory/events/{rows[1]['id']}",
                              json={"expected_revision": 1}, headers=HEADERS).status_code == 403
 
 
