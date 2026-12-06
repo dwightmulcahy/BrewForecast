@@ -39,7 +39,7 @@ async function api(path, method = 'GET', body) {
   });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    throw new Error(typeof error.detail === 'string' ? error.detail : 'Request failed (' + response.status + ')');
+    throw new Error(typeof error.detail === 'string' ? error.detail : response.status === 429 ? 'Manual sync cooldown is active. Try again after five minutes.' : 'Request failed (' + response.status + ')');
   }
   return response.json();
 }
@@ -177,6 +177,33 @@ const beerEditor = b => {
   return node;
 };
 
+function manualSyncControl(worker) {
+  const feedback=el('p',{ariaLive:'polite'});
+  const available=worker.state==='running'&&Boolean(worker.jobs?.['POS sync']);
+  const syncButton=el('button',{type:'button',textContent:'Sync Now',disabled:!available});
+  const refresh=el('button',{type:'button',textContent:'Refresh sync status'});
+  const show=data=>{
+    feedback.textContent='Manual sync: '+data.state+
+      (data.finished_at?' · Finished '+data.finished_at:'')+
+      (data.requested_at?' · Requested '+data.requested_at:'');
+    syncButton.disabled=!available||['queued','running'].includes(data.state);
+  };
+  const load=async()=>{
+    try {show(await api('pos/manual-sync'));}
+    catch(error){feedback.textContent=error.message;}
+  };
+  refresh.addEventListener('click',load);
+  syncButton.addEventListener('click',async()=>{
+    syncButton.disabled=true;
+    try {show(await api('pos/manual-sync','POST',{}));}
+    catch(error){feedback.textContent=error.message;syncButton.disabled=!available;}
+  });
+  load();
+  return el('section',{className:'editor'},text('h3','Manual POS synchronization'),
+    text('p','Requests run through the background worker. Five-minute cooldown after completion.'),
+    syncButton,refresh,feedback);
+}
+
 async function overview() {
   const [forecast, stock, batches, history, worker] = await Promise.all([
     api('forecasts'),api('inventory'),api('production/batches'),api('history/monthly/unified'),api('worker/status')
@@ -204,7 +231,7 @@ async function overview() {
   ];
   return [text('h2','Brewery overview'),text('p','As of '+forecast.as_of+' · Costa Rica calendar. Volumes in liters; sales and physical inventory are independent.'),
     el('div',{className:'cards'},...cards.map(([label,value,detail])=>el('article',{className:'forecast-card'},text('h3',label),el('strong',{textContent:value}),text('p',detail)))),
-    text('h3','Urgent stock projections'),due.length?table(['Beer','Stock type','Stockout','Supply by','Confidence'],due.map(r=>[r.name,r.stock_type,r.stockout_date,r.brew_date,r.provisional?'Provisional':'History may be partial'])):text('p','No urgent modeled stock types; insufficient history does not imply adequate stock.'),
+    manualSyncControl(worker),text('h3','Urgent stock projections'),due.length?table(['Beer','Stock type','Stockout','Supply by','Confidence'],due.map(r=>[r.name,r.stock_type,r.stockout_date,r.brew_date,r.provisional?'Provisional':'History may be partial'])):text('p','No urgent modeled stock types; insufficient history does not imply adequate stock.'),
     text('p',forecast.unmapped_variants.length+' unmapped POS variants · '+forecast.invalid_receipt_count+' invalid receipts')];
 }
 

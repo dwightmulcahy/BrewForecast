@@ -9,6 +9,7 @@ def test_v14_format_migration_preserves_inventory(tmp_path):
         for column in ("draft_enabled", "can_enabled", "can_inventory_mode",
                        "can_ml", "can_loss_bps"):
             db.execute(f"ALTER TABLE beers DROP COLUMN {column}")
+        db.execute("DROP TABLE manual_sync")
         db.execute("PRAGMA user_version = 14")
         db.executemany(
             """INSERT INTO beers
@@ -44,7 +45,7 @@ def test_v14_format_migration_preserves_inventory(tmp_path):
     initialize(path)
     initialize(path)
     with connection(path) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 15
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
         for table in tables:
             assert [tuple(row) for row in db.execute(

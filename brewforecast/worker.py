@@ -9,6 +9,7 @@ import time
 
 from brewforecast.db import initialize
 from brewforecast.runtime_identity import validate_runtime
+from brewforecast.manual_sync import claim, finish, recover
 from brewforecast.worker_status import WorkerStatus, status_path
 from brewforecast.automatic_backup import run_backup
 from brewforecast.sync_cli import main as sync
@@ -24,7 +25,7 @@ def interval(env, key, default):
     return value
 
 
-def run(stop, env=os.environ, clock=time.monotonic, sync_job=sync, email_job=notify, backup_job=run_backup, status=None):
+def run(stop, env=os.environ, clock=time.monotonic, sync_job=sync, email_job=notify, backup_job=run_backup, status=None, database=None):
     jobs = []
     if env.get("LOYVERSE_API_TOKEN"):
         jobs.append(("POS sync", interval(env,"BREWFORECAST_SYNC_SECONDS",900), sync_job))
@@ -39,7 +40,8 @@ def run(stop, env=os.environ, clock=time.monotonic, sync_job=sync, email_job=not
         for i, (label, seconds, job) in enumerate(jobs):
             if stop.is_set():
                 break
-            if clock() >= due[i]:
+            manual = database is not None and label == 'POS sync' and claim(database)
+            if manual or clock() >= due[i]:
                 started = clock()
                 if status is not None:
                     status.start(label)
@@ -52,11 +54,13 @@ def run(stop, env=os.environ, clock=time.monotonic, sync_job=sync, email_job=not
                     event("job_result", logging.ERROR, job=label, outcome="failed", error_type=type(error).__name__, duration_ms=round((clock()-started)*1000,2))
                 if status is not None:
                     status.finish(label, round((clock()-started)*1000,2), failure)
+                if manual:
+                    finish(database, failure is None)
                 due[i] = clock() + seconds
         if not stop.is_set():
             if status is not None:
                 status.publish()
-            stop.wait(max(0.1, min(60, min(due, default=clock()+60)-clock())))
+            stop.wait(max(0.1, min(5 if database is not None else 60, min(due, default=clock()+60)-clock())))
 
 
 def main():
@@ -70,6 +74,7 @@ def main():
         except BlockingIOError:
             event("worker_locked", logging.WARNING)
             return
+        recover(database)
         configure_logging(source="worker", database=database)
         stop = Event()
         for sig in (signal.SIGTERM, signal.SIGINT):
@@ -77,7 +82,7 @@ def main():
         event("worker_start")
         status = WorkerStatus(status_path(database))
         try:
-            run(stop, status=status)
+            run(stop, status=status, database=database)
         finally:
             status.stop()
             event("worker_stop")
