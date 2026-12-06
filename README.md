@@ -27,7 +27,7 @@ docker compose up -d --build
 curl http://localhost:8080/health
 ```
 
-QNAP deployments use compose.qnap.yaml and a persistent /data mount. See the deployment and recovery runbook below. The container requires HTTP Basic credentials at startup. Use HTTPS via a trusted reverse proxy; never expose Basic authentication over unencrypted public HTTP. Ensure the QNAP bind mount is writable by UID/GID 1000 (container node user).
+QNAP deployments use compose.qnap.yaml and a persistent /data mount. See the deployment and recovery runbook below. The container requires HTTP Basic credentials at startup. Use HTTPS via a trusted reverse proxy; never expose Basic authentication over unencrypted public HTTP. Ensure the QNAP bind mount is writable by the configured numeric PUID/PGID (defaults 1000:1000 when unset).
 
 ## Implementation roadmap
 
@@ -51,7 +51,7 @@ See [SECURITY.md](SECURITY.md) for vulnerability reporting.
 
 ## QNAP deployment and recovery
 
-1. Create a persistent data directory writable by container UID/GID 1000. Restrict permissions and keep it on local storage (not a remote SQLite network filesystem).
+1. Create a persistent data directory writable by the configured non-root PUID/PGID. Restrict permissions and keep it on local storage (not a remote SQLite network filesystem).
 2. Copy compose.qnap.yaml and .env.example to the deployment directory; rename the latter to .env and restrict it to owner read/write. Set IMAGE to a published, verified version, QNAP_DATA_DIR, HOST_PORT and a unique BREWFORECAST_PASSWORD. The image must actually exist before deployment.
 3. Set a read-only Loyverse token in LOYVERSE_API_TOKEN. Leave it blank until ready to import. Set optional SMTP variables and enable BREWFORECAST_EMAIL_ENABLED only when recipients and TLS settings are verified.
 4. Run docker compose -f compose.qnap.yaml up -d. Check app health and worker logs. Use a trusted HTTPS reverse proxy; do not expose Basic authentication over public HTTP.
@@ -185,3 +185,12 @@ On Brewery overview, use Sync Now to queue a read-only Loyverse synchronization 
 The singleton request survives app and worker restarts in schema v16. After taking the exclusive worker lock, a restarting worker marks an abandoned running request interrupted; it does not claim that the import succeeded. Retry after cooldown and inspect worker logs and receipt watermark. Scheduled synchronization continues independently. The manual request uses the same read-only Loyverse import path and existing resource locking. No POS writes are performed.
 
 The authenticated GET and CSRF-protected POST /api/pos/manual-sync endpoints expose request status and enqueue respectively. POST returns 202 for accepted or coalesced requests, 429 during cooldown, and 503 when the POS worker is unavailable. Test with synthetic data before live operator acceptance; never expose credentials or raw receipts in logs or issue reports.
+
+
+### QNAP runtime UID/GID
+
+Both QNAP services use Docker's native numeric user mapping from PUID and PGID. Set these to the dedicated NAS account and group that own or have appropriate access to the persistent data directory. For example, PUID=1000 and PGID=100 are valid; deployments without these variables retain 1000:1000. The example environment already specifies PGID=100, so verify the existing ownership before adopting it. Local named-volume Compose deployments retain the image's default node identity.
+
+For an existing deployment, record current numeric ownership and permissions, take and verify a backup, stop app and worker, and have the NAS administrator adjust only the dedicated data directory and its contents as needed, including SQLite sidecars, lock files, logs and backups. Preserve restrictive permissions and NAS ACLs. Do not recursively change ownership of a shared parent directory or use chmod 777. Start both services and run preflight as documented above. Check the runtime_identity, database and database_directory probes. Docker passes the same configured numeric identity to both services; startup rejects invalid, root or mismatched identities and a non-writable data mount. The container never changes host ownership or starts a privileged initialization process.
+
+CI checks an arbitrary non-root numeric identity with no matching image account, successful database creation, rejection of root and rejection of an unwritable mount. Actual QNAP ACL and ownership acceptance remains an operator check.

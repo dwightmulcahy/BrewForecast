@@ -2,11 +2,13 @@
 services:
   app:
     image: ${IMAGE:?set IMAGE in .env}
+    user: "${PUID:-1000}:${PGID:-1000}"
     env_file:
       - path: .env
         required: false
     environment:
       BREWFORECAST_REQUIRE_AUTH: "1"
+      BREWFORECAST_RUNTIME_IDENTITY: "${PUID:-1000}:${PGID:-1000}"
       BREWFORECAST_USERNAME: ${BREWFORECAST_USERNAME:-admin}
       BREWFORECAST_PASSWORD: ${BREWFORECAST_PASSWORD:-}
     ports:
@@ -31,10 +33,13 @@ services:
 
   worker:
     image: ${IMAGE:?set IMAGE in .env}
+    user: "${PUID:-1000}:${PGID:-1000}"
     command: ["/opt/venv/bin/python", "-m", "brewforecast.worker"]
     env_file:
       - path: .env
         required: false
+    environment:
+      BREWFORECAST_RUNTIME_IDENTITY: "${PUID:-1000}:${PGID:-1000}"
     depends_on:
       app:
         condition: service_healthy
