@@ -18,8 +18,18 @@ test('historical dashboard displays actual imported volumes and comparable month
   await page.route('**/api/**',async route=>{
     const path=new URL(route.request().url()).pathname;
     if(path.includes('/verification/')) {
+      if(path.endsWith('/compare')) {
+        const report=route.request().postDataJSON();
+        expect(report).toMatchObject({month:'2025-03-01',timezone:'America/Costa_Rica',
+          scope:'all_stores_all_mapped_beer_channels',basis:'net_sales_excluding_cancelled',
+          reference:'External report matches'});
+        const channels=['taproom_pints','distribution_kegs','distribution_cans'].map(channel=>({
+          channel,observed:'0',reported:report[channel],difference:String(-Number(report[channel])),
+          matches:Number(report[channel])===0}));
+        return route.fulfill({json:{channels,can_verify:channels.every(c=>c.matches)}});
+      }
       if(route.request().method()==='PUT') {
-        expect(route.request().postDataJSON()).toEqual({fingerprint:'a'.repeat(64),note:'External report matches',confirmed_complete:true});
+        expect(route.request().postDataJSON()).toEqual({fingerprint:'a'.repeat(64),note:'External report matches',confirmed_complete:true,external_report:{month:'2025-03-01',timezone:'America/Costa_Rica',scope:'all_stores_all_mapped_beer_channels',basis:'net_sales_excluding_cancelled',reference:'External report matches',taproom_pints:'0',distribution_kegs:'0',distribution_cans:'0'}});
         verified=true;
       }
       if(route.request().method()==='DELETE') {
@@ -91,22 +101,31 @@ test('historical dashboard displays actual imported volumes and comparable month
   blocked=false;
   await page.getByRole('button',{name:'Review POS month'}).click();
   await page.getByLabel('External report evidence (at least 10 characters)').fill('short');
+  for(const label of ['External net draft pints','External net distribution kegs','External net cans']) await page.getByLabel(label,{exact:true}).fill('0');
   await page.getByRole('button',{name:'Verify month',exact:true}).click();
-  await expect(page.getByRole('status')).toHaveText('Confirm external report comparison first.');
-  await page.getByLabel('I checked the complete external POS report and confirm these totals').check();
+  await expect(page.locator('p.notice[role=status]')).toHaveText('Confirm external report comparison first.');
+  await page.getByLabel('I checked all stores and mapped beer channels in Costa Rica time, net of refunds excluding cancelled receipts').check();
   await page.getByRole('button',{name:'Verify month',exact:true}).click();
-  await expect(page.getByRole('status')).toHaveText('Provide at least 10 characters of evidence.');
+  await expect(page.locator('p.notice[role=status]')).toHaveText('Provide at least 10 characters of evidence.');
   await page.getByLabel('External report evidence (at least 10 characters)').fill('External report matches');
+  await page.getByLabel('External net cans',{exact:true}).fill('1');
+  await page.getByRole('button',{name:'Compare external report'}).click();
+  await expect(page.getByRole('status',{name:'External report comparison'})).toContainText('Discrepancy');
   await page.getByRole('button',{name:'Verify month',exact:true}).click();
-  await expect(page.getByRole('status')).toHaveText('Saved.');
+  await expect(page.locator('p.notice[role=status]')).toHaveText('Report differs from observed totals or receipt diagnostics remain.');
+  await page.getByLabel('External net cans',{exact:true}).fill('0');
+  await page.getByRole('button',{name:'Compare external report'}).click();
+  await expect(page.getByRole('status',{name:'External report comparison'})).toContainText('Totals match; manual approval still required.');
+  await page.getByRole('button',{name:'Verify month',exact:true}).click();
+  await expect(page.locator('p.notice[role=status]')).toHaveText('Saved.');
   await page.getByLabel('POS month to review').fill('2025-03');
   await page.getByRole('button',{name:'Review POS month'}).click();
   await expect(page.getByText('Confirmed zero net sales.')).toBeVisible();
   await page.getByRole('button',{name:'Revoke verification'}).click();
-  await expect(page.getByRole('status')).toHaveText('Confirm revocation first.');
+  await expect(page.locator('p.notice[role=status]')).toHaveText('Confirm revocation first.');
   await page.getByLabel('Confirm revocation').check();
   await page.getByRole('button',{name:'Revoke verification'}).click();
-  await expect(page.getByRole('status')).toHaveText('Saved.');
+  await expect(page.locator('p.notice[role=status]')).toHaveText('Saved.');
   const coverage=await page.coverage.stopJSCoverage();
   await mkdir('frontend-coverage',{recursive:true});
   await writeFile('frontend-coverage/historical-dashboard.json',JSON.stringify(coverage));
