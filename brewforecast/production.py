@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, model_validator
 
 from brewforecast.db import connection
+from brewforecast.inventory import validate_physical_pool
 from brewforecast.logging_config import event as log_event
 from brewforecast.sync import timestamp
 
@@ -54,8 +55,14 @@ def reservations(batch):
 
 
 def validate_batch(db, batch, excluding=None):
-    if not db.execute("SELECT id FROM beers WHERE id=? AND active=1", (batch["beer_id"],)).fetchone():
+    beer = db.execute("SELECT * FROM beers WHERE id=? AND active=1", (batch["beer_id"],)).fetchone()
+    if not beer:
         raise HTTPException(404, "Active beer not found")
+    if beer["supply_type"] == "purchased":
+        raise HTTPException(422, "Purchased beer cannot be scheduled for brewing")
+    for stock in ("draft", "can"):
+        if batch[stock + "_ml"]:
+            validate_physical_pool(db, batch["beer_id"], stock)
     total = batch["draft_ml"] + batch["can_ml"]
     for kind, ident, start, end in reservations(batch):
         equipment = db.execute("SELECT * FROM equipment WHERE id=?", (ident,)).fetchone()
@@ -170,6 +177,9 @@ def production_router(database):
                 raise HTTPException(409, "Batch already completed with different quantities")
             if batch["status"] != "conditioning":
                 raise HTTPException(409, "Batch must be conditioning before packaging")
+            for stock in ("draft", "can"):
+                if getattr(actual, stock + "_ml"):
+                    validate_physical_pool(db, batch["beer_id"], stock)
             total = actual.draft_ml + actual.can_ml
             capacity = min(db.execute("SELECT capacity_ml FROM equipment WHERE id=?", (r[1],)).fetchone()[0] for r in reservations(batch))
             if not 0 < total <= capacity:
