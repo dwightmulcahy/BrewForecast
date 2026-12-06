@@ -15,7 +15,7 @@ def test_trajectory():
     conditional = depletion_trajectory(25, model, today, arrivals)
     assert [p["closing_ml"] for p in conditional] == [15, 15, 5, 0]
     assert conditional[1]["arrival_ml"] == 10
-    assert len(depletion_trajectory(25, {"daily_ml": 0}, today)) == 90
+    assert len(depletion_trajectory(25, {"daily_ml": 0}, today)) == 180
     weekly = {"daily_ml": 10, "daily_profile_ml": [1, 2, 3, 4, 5, 6, 7]}
     assert [p["demand_ml"] for p in depletion_trajectory(100, weekly, today, horizon=2)] == [1, 2]
     monthly = {"daily_ml": 10, "monthly_profile_ml": list(range(1, 13))}
