@@ -22,6 +22,7 @@ from brewforecast.production import production_router
 from brewforecast.monthly_history import monthly_history_router
 from brewforecast.packaging import packaging_router
 from brewforecast.worker_status import read_status
+from brewforecast.log_api import logs_router
 
 
 def create_app(database=None, *, public=None, credentials=None):
@@ -128,6 +129,7 @@ def create_app(database=None, *, public=None, credentials=None):
             db.execute("BEGIN")
             return receipt_history(db)
 
+    app.include_router(logs_router(database))
     app.include_router(catalog_router(database))
     app.include_router(inventory_router(database))
     app.include_router(forecast_router(database))
