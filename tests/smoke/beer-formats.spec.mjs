@@ -51,3 +51,27 @@ test('operator reconciles physical counts before changing existing formats', asy
   await details.locator('summary').click();
   await expect(details.getByLabel('Can inventory method',{exact:true})).toHaveValue('on_demand');
 });
+
+
+test('on-demand cans use one shared inventory forecast', async ({page}) => {
+  await page.goto('/');
+  const name='Synthetic shared pool '+Date.now();
+  const created=await page.request.post('/api/beers',{headers:{'X-BrewForecast-Request':'1'},
+    data:{name,can_inventory_mode:'on_demand'}});
+  expect(created.status()).toBe(201);
+  const beer=await created.json();
+  const count=await page.request.post('/api/inventory/events',{headers:{'X-BrewForecast-Request':'1'},
+    data:{event_key:'shared-'+beer.id,beer_id:beer.id,stock_type:'draft',
+      occurred_at:new Date(Date.now()-60000).toISOString(),kind:'count',volume_ml:19558,note:'Synthetic shared count'}});
+  expect(count.status()).toBe(201);
+  await page.getByRole('button',{name:'Forecasts',exact:true}).click();
+  const card=page.locator('article.forecast-card').filter({has:page.getByRole('heading',{name:name+' · Shared keg stock',exact:true})});
+  await expect(card).toHaveCount(1);
+  await expect(card.getByText('19.56 L',{exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:name+' · can',exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'Inventory',exact:true}).click();
+  const balances=page.getByRole('table').filter({has:page.getByRole('columnheader',{name:'Sixtel equivalents',exact:true})});
+  const rows=balances.getByRole('row').filter({has:page.getByRole('cell',{name,exact:true})});
+  await expect(rows.filter({has:page.getByRole('cell',{name:'draft',exact:true})})).toHaveCount(1);
+  await expect(rows.filter({has:page.getByRole('cell',{name:'can',exact:true})})).toHaveCount(0);
+});
