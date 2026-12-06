@@ -112,8 +112,44 @@ const beerEditor = b => {
   fields[1].querySelector('input').required = false;
   fields[3].querySelector('input').step = '0.01';
   fields[9].querySelector('input').required = false;
-  const node = form(b.id ? 'Edit ' + b.name : 'Add beer', fields, 'Save beer',
-    f => api('beers' + (b.id ? '/' + b.id : ''), b.id ? 'PUT' : 'POST', beerPayload(f)));
+  let preview = null;
+  const node = form(b.id ? 'Edit ' + b.name : 'Add beer', fields, 'Save beer', async f => {
+    const replacement = beerPayload(f);
+    if (preview && f.confirm_counts.checked) {
+      return api('beers/'+b.id+'/reconciliation','POST',{
+        replacement, expected:preview.expected, draft_ml:Number(f.reconcile_draft.value),
+        can_ml:Number(f.reconcile_can.value), reason:f.reconcile_reason.value.trim(),
+        confirm_physical_counts:true
+      });
+    }
+    return api('beers' + (b.id ? '/' + b.id : ''), b.id ? 'PUT' : 'POST', replacement);
+  });
+  if (b.id) {
+    const counts = el('fieldset',{hidden:true},text('legend','Confirm physical inventory'),
+      text('p','Count physical stock now. Enter zero for retired pools. Existing inventory history is retained.'),
+      field('Actual keg stock (mL)','reconcile_draft','number',''),
+      field('Actual packaged stock (mL)','reconcile_can','number',''),
+      field('Reconciliation reason','reconcile_reason','text',''),
+      field('Confirm physical counts','confirm_counts','checkbox',false));
+    const summary = text('p','');
+    const review = el('button',{type:'button',textContent:'Preview inventory reconciliation'});
+    node.insertBefore(review,node.lastChild);
+    node.insertBefore(summary,node.lastChild);
+    node.insertBefore(counts,node.lastChild);
+    for (const input of counts.querySelectorAll('input')) input.disabled=true;
+    review.addEventListener('click',async()=>{
+      review.disabled=true;
+      try {
+        preview=await api('beers/'+b.id+'/reconciliation');
+        summary.textContent='Current calculated stock: '+preview.stocks.map(s=>s.stock_type+': '+liters(s.volume_ml)).join(' · ')+
+          '. Mappings: '+preview.mappings.length+' · Active batches: '+preview.batches.filter(x=>!['completed','cancelled'].includes(x.status)).length;
+        counts.hidden=false;
+        for(const input of counts.querySelectorAll('input')) input.disabled=false;
+        node.elements.confirm_counts.checked=false;
+      } catch(error) { status.textContent=error.message; }
+      finally { review.disabled=false; }
+    });
+  }
   const f = node.elements;
   f.can_loss.step = '0.01';
   const refresh = () => {
