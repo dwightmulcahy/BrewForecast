@@ -676,14 +676,44 @@ function historyVerification() {
             return api(path,'DELETE',{});
           }));
       } else if (row.can_verify) {
-        review.append(form('Approve POS month',[
+        const reportFields = [
           field('External report evidence (at least 10 characters)','note','text'),
-          field('I checked the complete external POS report and confirm these totals','confirmed','checkbox',false)
-        ],'Verify month',f=>{
+          field('External net draft pints','taproom_pints','number',''),
+          field('External net distribution kegs','distribution_kegs','number',''),
+          field('External net cans','distribution_cans','number',''),
+          field('I checked all stores and mapped beer channels in Costa Rica time, net of refunds excluding cancelled receipts','confirmed','checkbox',false)
+        ];
+        for (const label of reportFields.slice(1,4)) label.querySelector('input').step='any';
+        const comparison = el('div',{role:'status'});
+        const report = f => {
+          if (['taproom_pints','distribution_kegs','distribution_cans'].some(k=>f[k].value===''))
+            throw new Error('Enter all three independent report totals, including explicit zeros.');
+          return {month:selected+'-01',timezone:'America/Costa_Rica',
+            scope:'all_stores_all_mapped_beer_channels',basis:'net_sales_excluding_cancelled',
+            reference:f.note.value.trim(),taproom_pints:f.taproom_pints.value,
+            distribution_kegs:f.distribution_kegs.value,distribution_cans:f.distribution_cans.value};
+        };
+        const approval = form('Approve POS month',reportFields,'Verify month',async f=>{
           if (!f.confirmed.checked) throw new Error('Confirm external report comparison first.');
-          if (f.note.value.trim().length<10) throw new Error('Provide at least 10 characters of evidence.');
-          return api(path,'PUT',{fingerprint:row.fingerprint,note:f.note.value.trim(),confirmed_complete:true});
-        }));
+          const external_report=report(f);
+          const result=await api(path+'/compare','POST',external_report);
+          if (!result.can_verify) throw new Error('Report differs from observed totals or receipt diagnostics remain.');
+          return api(path,'PUT',{fingerprint:row.fingerprint,note:f.note.value.trim(),
+            confirmed_complete:true,external_report});
+        });
+        const compare=el('button',{type:'button',textContent:'Compare external report',onclick:async()=>{
+          compare.disabled=true;
+          try {
+            const result=await api(path+'/compare','POST',report(approval.elements));
+            comparison.replaceChildren(table(['Channel','Imported net units','External net units','Difference'],
+              result.channels.map(c=>[c.channel,c.observed,c.reported,c.difference])),
+              text('p',result.can_verify?'Totals match; manual approval still required.':'Discrepancy or receipt diagnostics prevent approval.'));
+          } catch(error) {comparison.replaceChildren(text('p',error.message));}
+          finally {compare.disabled=false;}
+        }});
+        approval.insertBefore(compare,approval.lastChild);
+        approval.addEventListener('input',()=>comparison.replaceChildren());
+        review.append(approval,comparison);
       } else review.append(text('p','Cannot verify: complete the sync and resolve receipt diagnostics.'));
     } catch (error) { review.append(text('p',error.message)); }
     finally { button.disabled=false; }
