@@ -138,12 +138,21 @@ def editable_event(db, event_id, expected_revision, action):
     return old
 
 
+def validate_physical_pool(db, beer_id, stock_type):
+    beer = db.execute("SELECT * FROM beers WHERE id=?", (beer_id,)).fetchone()
+    if not beer:
+        raise HTTPException(404, "Beer not found")
+    shared = beer["can_inventory_mode"] == "on_demand"
+    if (stock_type == "can" and (shared or not beer["can_enabled"])) or (
+            stock_type == "draft" and not (beer["draft_enabled"] or shared)):
+        raise HTTPException(422, "Inventory pool is not enabled for this beer")
+
+
 def apply_event_change(db, old, action, event=None):
     if action == "edit":
         if event.event_key != old["event_key"]:
             raise HTTPException(422, "Inventory event key cannot be changed")
-        if not db.execute("SELECT id FROM beers WHERE id=?", (event.beer_id,)).fetchone():
-            raise HTTPException(404, "Beer not found")
+        validate_physical_pool(db, event.beer_id, event.stock_type)
         values = {**event.model_dump(exclude={"quantity", "unit"}), **original_input(event)}
         values["occurred_at"] = timestamp(event.occurred_at.isoformat())
         values["volume_ml"] = canonical_volume_ml(db, event)
@@ -191,6 +200,7 @@ def audit_event_change(db, old, updated, action, actor):
 def inventory_snapshot(db):
     beers = [dict(r) for r in db.execute("SELECT * FROM beers ORDER BY name")]
     mappings = {r["variant_id"]: dict(r) for r in db.execute("SELECT * FROM product_mappings")}
+    beer_by_id = {beer["id"]: beer for beer in beers}
     states = {}
     for beer in beers:
         for stock_type in ("draft", "can"):
@@ -200,7 +210,9 @@ def inventory_snapshot(db):
             state = {"beer_id": beer["id"], "name": beer["name"], "stock_type": stock_type,
                      "counted_at": count["occurred_at"] if count else None,
                      "volume_ml": None, "pos_consumed_ml": 0, "manual_delta_ml": 0,
-                     "keg_ml": beer["keg_ml"]}
+                     "keg_ml": beer["keg_ml"],
+                     "physical_pool": bool((beer["draft_enabled"] or beer["can_inventory_mode"] == "on_demand")
+                         if stock_type == "draft" else (beer["can_enabled"] and beer["can_inventory_mode"] == "separate"))}
             if count:
                 state["volume_ml"] = count["volume_ml"]
                 state["manual_delta_ml"] = db.execute("""SELECT COALESCE(SUM(volume_ml),0)
@@ -234,7 +246,9 @@ def inventory_snapshot(db):
                 continue
             if mapping["channel"] == "ignored":
                 continue
-            stock_type = "can" if mapping["channel"] == "can" else "draft"
+            beer = beer_by_id[mapping["beer_id"]]
+            shared = beer["can_inventory_mode"] == "on_demand"
+            stock_type = "can" if mapping["channel"] == "can" and not shared else "draft"
             state = states[(mapping["beer_id"], stock_type)]
             if not state["counted_at"] or sold_at <= state["counted_at"]:
                 continue
@@ -246,6 +260,10 @@ def inventory_snapshot(db):
             except (InvalidOperation, ValueError):
                 invalid += 1
                 continue
+            if shared and mapping["channel"] in ("draft", "can"):
+                loss = beer["can_loss_bps"] if mapping["channel"] == "can" else beer["loss_bps"]
+                used = int((Decimal(used) * 10000 / (10000 - loss)).quantize(
+                    Decimal("1"), rounding=ROUND_HALF_UP))
             state["pos_consumed_ml"] += used
     for state in states.values():
         if state["volume_ml"] is not None:
@@ -310,8 +328,7 @@ def inventory_router(database):
                 if all(Decimal(existing[k]) == Decimal(v) if k == 'original_quantity' and existing[k] is not None and v is not None else existing[k] == v for k, v in values.items()):
                     return dict(existing)
                 raise HTTPException(409, "Event key already used")
-            if not db.execute("SELECT id FROM beers WHERE id=?", (event.beer_id,)).fetchone():
-                raise HTTPException(404, "Beer not found")
+            validate_physical_pool(db, event.beer_id, event.stock_type)
             cursor = db.execute("""INSERT INTO stock_events
                 (event_key,beer_id,stock_type,occurred_at,kind,volume_ml,note,recorded_at,original_quantity,original_unit)
                 VALUES (:event_key,:beer_id,:stock_type,:occurred_at,:kind,:volume_ml,:note,:recorded_at,:original_quantity,:original_unit)""",

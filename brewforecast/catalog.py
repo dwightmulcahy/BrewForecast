@@ -45,6 +45,13 @@ class Beer(BaseModel):
 FORMAT_KEYS = ("supply_type", "draft_enabled", "can_enabled", "can_inventory_mode")
 
 
+def reconciliation_required(old, new):
+    return any(old[key] != new[key] for key in FORMAT_KEYS) or (
+        old["can_inventory_mode"] == "on_demand" and any(
+            old[key] != new[key] for key in ("loss_bps", "can_loss_bps")))
+
+
+
 class FormatReconciliation(BaseModel):
     replacement: Beer
     expected: str = Field(pattern=r"^[a-f0-9]{64}$")
@@ -86,6 +93,17 @@ class Mapping(BaseModel):
         return self
 
 
+def validate_mapping_format(db, mapping):
+    if mapping["channel"] == "ignored":
+        return
+    beer = db.execute("SELECT draft_enabled,can_enabled FROM beers WHERE id=?",
+                      (mapping["beer_id"],)).fetchone()
+    if beer is None:
+        raise HTTPException(422, "Beer not found")
+    if not beer["can_enabled" if mapping["channel"] == "can" else "draft_enabled"]:
+        raise HTTPException(422, "Sales format is not enabled for this beer")
+
+
 class MappingCorrection(BaseModel):
     expected: Mapping
     replacement: Mapping
@@ -119,8 +137,7 @@ def catalog_router(database):
             with connection(database) as db:
                 db.execute("BEGIN IMMEDIATE")
                 old = db.execute("SELECT * FROM beers WHERE id=?", (beer_id,)).fetchone()
-                if old and any(old[key] != getattr(beer, key) for key in
-                               FORMAT_KEYS):
+                if old and reconciliation_required(old, beer.model_dump()):
                     if db.execute("SELECT 1 FROM stock_events WHERE beer_id=? LIMIT 1", (beer_id,)).fetchone() or db.execute(
                         "SELECT 1 FROM product_mappings WHERE beer_id=? LIMIT 1", (beer_id,)
                     ).fetchone() or db.execute("SELECT 1 FROM batches WHERE beer_id=? LIMIT 1", (beer_id,)).fetchone():
@@ -155,8 +172,8 @@ def catalog_router(database):
                     raise HTTPException(409, "Inventory or configuration changed; preview again")
                 old = state["beer"]
                 new = change.replacement.model_dump()
-                if all(old[key] == new[key] for key in FORMAT_KEYS):
-                    raise HTTPException(422, "No sales format or supply change requested")
+                if not reconciliation_required(old, new):
+                    raise HTTPException(422, "No inventory accounting change requested")
                 keg = new["draft_enabled"] or new["can_inventory_mode"] == "on_demand"
                 packaged = new["can_enabled"] and new["can_inventory_mode"] == "separate"
                 if (not keg and change.draft_ml) or (not packaged and change.can_ml):
@@ -216,6 +233,7 @@ def catalog_router(database):
                 if all(existing[key] == value for key, value in mapping.model_dump().items()):
                     return dict(existing)
                 raise HTTPException(409, "Mapping already exists; historical remapping requires reconciliation")
+            validate_mapping_format(db, mapping.model_dump())
             try:
                 db.execute("INSERT INTO product_mappings VALUES (?, ?, ?, ?)",
                            (variant_id, mapping.beer_id, mapping.serving_ml, mapping.channel))
@@ -236,6 +254,7 @@ def catalog_router(database):
                 raise HTTPException(409, "Mapping changed; reload before correcting")
             if expected == replacement:
                 return dict(old)
+            validate_mapping_format(db, replacement)
             try:
                 db.execute("""UPDATE product_mappings SET beer_id=:beer_id,
                     serving_ml=:serving_ml,channel=:channel WHERE variant_id=:variant_id""",
