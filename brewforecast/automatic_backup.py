@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 from brewforecast.backup import backup, verify
+from brewforecast.backup_storage import validate_backup_storage
 from brewforecast.logging_config import event
 
 PATTERN = re.compile(r"auto-brewforecast-(\d{4}-\d{2}-\d{2})\.db")
@@ -18,6 +19,7 @@ def run_backup(env=None, *, now=None):
         raise ValueError("Backup retention must be between 1 and 3650 days")
     source = Path(env.get("BREWFORECAST_DB", "data/brewforecast.sqlite3"))
     directory = Path(env.get("BREWFORECAST_BACKUP_DIR", str(source.parent / "backups")))
+    validate_backup_storage(source, directory, env)
     today = now.astimezone(timezone.utc).date()
     target = directory / f"auto-brewforecast-{today.isoformat()}.db"
     if target.is_symlink():

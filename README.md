@@ -62,8 +62,8 @@ See [SECURITY.md](SECURITY.md) for vulnerability reporting.
 Use SQLite's backup API, not a plain copy of a running WAL database. Example (from the Compose directory):
 
 ```sh
-docker compose -f compose.qnap.yaml exec -T app /opt/venv/bin/python -m brewforecast.backup backup /data/backups/brewforecast-2026-12-03.db
-docker compose -f compose.qnap.yaml exec -T app /opt/venv/bin/python -m brewforecast.backup verify /data/backups/brewforecast-2026-12-03.db
+docker compose -f compose.qnap.yaml exec -T app /opt/venv/bin/python -m brewforecast.backup backup /backups/brewforecast-2026-12-03.db
+docker compose -f compose.qnap.yaml exec -T app /opt/venv/bin/python -m brewforecast.backup verify /backups/brewforecast-2026-12-03.db
 ```
 
 Use unique dated filenames, copy verified snapshots to another storage device, and apply a retention policy. The command does not overwrite backups. Protect backups as confidential brewery data.
@@ -75,7 +75,7 @@ Stop **both** app and worker and confirm no other process has the database open.
 ```sh
 docker compose -f compose.qnap.yaml stop worker app
 # Move existing brewforecast.sqlite3 and any -wal/-shm sidecars to a safe archive first.
-docker compose -f compose.qnap.yaml run --rm --no-deps app /opt/venv/bin/python -m brewforecast.backup restore /data/backups/brewforecast-2026-12-03.db --offline-confirmed
+docker compose -f compose.qnap.yaml run --rm --no-deps app /opt/venv/bin/python -m brewforecast.backup restore /backups/brewforecast-2026-12-03.db --offline-confirmed
 docker compose -f compose.qnap.yaml up -d
 ```
 
@@ -194,3 +194,14 @@ Both QNAP services use Docker's native numeric user mapping from PUID and PGID. 
 For an existing deployment, record current numeric ownership and permissions, take and verify a backup, stop app and worker, and have the NAS administrator adjust only the dedicated data directory and its contents as needed, including SQLite sidecars, lock files, logs and backups. Preserve restrictive permissions and NAS ACLs. Do not recursively change ownership of a shared parent directory or use chmod 777. Start both services and run preflight as documented above. Check the runtime_identity, database and database_directory probes. Docker passes the same configured numeric identity to both services; startup rejects invalid, root or mismatched identities and a non-writable data mount. The container never changes host ownership or starts a privileged initialization process.
 
 CI checks an arbitrary non-root numeric identity with no matching image account, successful database creation, rejection of root and rejection of an unwritable mount. Actual QNAP ACL and ownership acceptance remains an operator check.
+
+
+### Isolated QNAP backup storage
+
+Set QNAP_BACKUP_DIR to an existing dedicated host directory outside QNAP_DATA_DIR, preferably on independent storage. The default is /share/Data/backups/brewforecast. Both services mount it at /backups and require isolated storage for automatic snapshots. Prepare the directory with restrictive permissions and appropriate access for the configured PUID/PGID. The preflight backup_isolation probe rejects missing, overlapping, aliased or unwritable mounts. Automatic backup validates storage before writing or applying retention; a failed probe does not prune existing snapshots.
+
+Migration: stop the worker and app, prepare the new directory, copy existing verified snapshots from the old data-directory backups subdirectory to the new host directory without overwriting files, and verify the copies. Keep the original snapshots until recovery has been tested. Start the services and run preflight. The documented QNAP CLI examples now use /backups. Local named-volume deployments retain their previous default backup directory.
+
+Restore drill: use a disposable data mount and a verified snapshot, with all services stopped in that disposable deployment. Restore into an empty database path using --offline-confirmed, verify the restored database, compare representative stock counts, beers and mappings, and confirm that the source database is unchanged. Never rehearse a restore against the live production database. CI uses synthetic data only.
+
+Separate mount paths are not proof of separate physical disks or fault domains. Host bind-mount ancestry cannot be fully established from inside a container. Verify on the NAS that the backup directory is not nested under the live data directory, and maintain independent off-NAS copies for device failure or accidental deletion.
