@@ -67,3 +67,41 @@ def test_mapping_validation_for_disabled_formats(tmp_path):
         correction={"expected":mapping,"replacement":{**mapping,"channel":"distribution"},
                     "reason":"Synthetic correction","confirm_historical_recalculation":True}
         assert client.post("/api/pos/mappings/v/correct",headers=HEADERS,json=correction).status_code == 422
+
+
+def test_shared_loss_change_requires_new_physical_baseline(tmp_path):
+    path = tmp_path / "db"
+    with TestClient(create_app(path)) as client:
+        beer = client.post("/api/beers", headers=HEADERS, json={
+            "name":"Synthetic shared", "can_inventory_mode":"on_demand"}).json()
+        identity = beer["id"]
+        url = f"/api/beers/{identity}"
+        old = (datetime.now(timezone.utc)-timedelta(days=30)).isoformat()
+        with connection(path) as db:
+            db.execute("""INSERT INTO stock_events
+                (event_key,beer_id,stock_type,occurred_at,kind,volume_ml,note,recorded_at)
+                VALUES ('old-count',?,'draft',?,'count',20000,'Synthetic count',?)""",
+                (identity,old,old))
+            db.execute("INSERT INTO product_mappings VALUES ('v',?,355,'can')", (identity,))
+            for i in range(1,25):
+                at = (datetime.now(timezone.utc)-timedelta(days=i)).isoformat()
+                db.execute("INSERT INTO pos_records VALUES ('receipts',?,?,?)",
+                    (str(i),at,json.dumps({"receipt_type":"SALE","receipt_date":at,
+                        "line_items":[{"variant_id":"v","quantity":1}]})))
+        before = client.get("/api/forecasts").json()["forecasts"][0]
+        assert before["forecast"] is not None
+        replacement = {"name":"Synthetic shared","can_inventory_mode":"on_demand","can_loss_bps":500}
+        assert client.put(url,headers=HEADERS,json=replacement).status_code == 409
+        preview = client.get(url+"/reconciliation").json()
+        assert client.post(url+"/reconciliation",headers=HEADERS,json={
+            "replacement":replacement,"expected":preview["expected"],"draft_ml":12000,
+            "can_ml":0,"reason":"Synthetic physical recount","confirm_physical_counts":True}).status_code == 200
+        snapshot = client.get("/api/inventory").json()
+        keg = next(r for r in snapshot["stocks"] if r["stock_type"]=="draft")
+        assert keg["volume_ml"] == 12000
+        after = client.get("/api/forecasts").json()["forecasts"][0]
+        assert after["history_start_after_reconciliation"] is not None
+        assert after["forecast"] is None
+        assert after["status"] == "insufficient_history"
+        with connection(path) as db:
+            assert db.execute("SELECT COUNT(*) FROM pos_records WHERE resource='receipts'").fetchone()[0] == 24
