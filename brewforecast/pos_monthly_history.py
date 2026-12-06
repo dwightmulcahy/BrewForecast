@@ -23,10 +23,10 @@ def pos_monthly_observations(db, *, now=None, requested_month=None):
                 db.execute("SELECT variant_id,channel FROM product_mappings")}
     months = defaultdict(lambda: {"quantities": defaultdict(Decimal),
                                  "first_receipt_day": None, "last_receipt_day": None,
-                                 "unmapped_lines": 0, "invalid_lines": 0})
+                                 "unmapped_lines": 0, "invalid_lines": 0, "receipt_hashes": []})
     invalid_receipts = 0
-    for row in db.execute("SELECT payload FROM pos_records WHERE resource='receipts'"):
-        receipt = json.loads(row[0])
+    for row in db.execute("SELECT record_id,payload FROM pos_records WHERE resource='receipts' ORDER BY record_id"):
+        receipt = json.loads(row["payload"])
         try:
             instant = datetime.fromisoformat(timestamp(receipt.get("receipt_date") or receipt.get("created_at")))
         except LoyverseError:
@@ -38,6 +38,9 @@ def pos_monthly_observations(db, *, now=None, requested_month=None):
         day = instant.astimezone(TZ).date()
         month = day.replace(day=1)
         bucket = months[month]
+        evidence = {"id": row["record_id"], "receipt": receipt,
+                    "channels": [mappings.get(line.get("variant_id")) for line in receipt.get("line_items", [])]}
+        bucket["receipt_hashes"].append(sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest())
         iso = day.isoformat()
         bucket["first_receipt_day"] = min(bucket["first_receipt_day"] or iso, iso)
         bucket["last_receipt_day"] = max(bucket["last_receipt_day"] or iso, iso)
@@ -92,7 +95,7 @@ def pos_monthly_observations(db, *, now=None, requested_month=None):
         result["total_ml"] = sum(result[k] for k in ("taproom_ml", "distribution_keg_ml", "distribution_can_ml"))
         # Bind approval to the observed quantities, dates and mapping quality.
         # A late receipt or mapping correction must not silently preserve approval.
-        result["fingerprint"] = sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
+        result["fingerprint"] = sha256(json.dumps({"summary": result, "receipts": bucket["receipt_hashes"]}, sort_keys=True).encode()).hexdigest()
         approval = verified.get(result["month"])
         if (approval and approval["fingerprint"] == result["fingerprint"]
                 and sync_covers_month(watermark[0] if watermark else None, month) and not invalid_receipts and not result["unmapped_lines"]
