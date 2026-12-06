@@ -10,6 +10,8 @@ def test_settings_migrate_and_persist(tmp_path):
     initialize(path)
     with connection(path) as db:
         # Rebuild a genuinely pre-v11 beers table before replaying migrations.
+        for column in ("draft_enabled", "can_enabled", "can_inventory_mode", "can_ml", "can_loss_bps"):
+            db.execute(f"ALTER TABLE beers DROP COLUMN {column}")
         db.execute("ALTER TABLE beers DROP COLUMN purchase_lead_days")
         db.execute("ALTER TABLE beers DROP COLUMN supplier")
         db.execute("ALTER TABLE beers DROP COLUMN supply_type")
