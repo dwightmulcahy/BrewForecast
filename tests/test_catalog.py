@@ -86,3 +86,20 @@ def test_beer_sales_formats(tmp_path):
         with connection(path) as db:
             db.execute("INSERT INTO product_mappings VALUES (?, ?, ?, ?)", ("synthetic", legacy["id"], 473, "draft"))
         assert client.put(f"/api/beers/{legacy['id']}", json={"name": "Legacy", "can_inventory_mode": "on_demand"}, headers=HEADERS).status_code == 409
+
+
+def test_supply_type_change_requires_reconciliation(tmp_path):
+    path = tmp_path / "db"
+    with TestClient(create_app(path)) as client:
+        beer = client.post("/api/beers", json={"name": "Synthetic house"},
+                           headers=HEADERS).json()
+        identity = beer["id"]
+        with connection(path) as db:
+            db.execute("INSERT INTO product_mappings VALUES (?, ?, ?, ?)",
+                       ("synthetic", identity, 473, "draft"))
+        replacement = {"name": "Synthetic house", "supply_type": "purchased"}
+        result = client.put(f"/api/beers/{identity}", json=replacement, headers=HEADERS)
+        assert result.status_code == 409
+        assert client.get("/api/beers").json()[0]["supply_type"] == "house_brewed"
+        with connection(path) as db:
+            assert db.execute("SELECT beer_id FROM product_mappings").fetchone()[0] == identity
