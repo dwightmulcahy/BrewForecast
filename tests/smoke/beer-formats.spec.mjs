@@ -1,0 +1,31 @@
+import { test, expect } from '@playwright/test';
+
+test('beer sales formats and purchased cans persist', async ({page}) => {
+  await page.goto('/');
+  await page.getByRole('button', {name:'Beers', exact:true}).click();
+  const form = page.locator('form').filter({has:page.getByRole('heading',{name:'Add beer',exact:true})});
+  await form.getByLabel('Name',{exact:true}).fill('Synthetic format '+Date.now());
+  await form.getByLabel('Supply type',{exact:true}).selectOption('purchased');
+  await form.getByLabel('Draft / kegs',{exact:true}).uncheck();
+  await expect(form.getByLabel('Keg volume (mL)',{exact:true})).toBeHidden();
+  await expect(form.getByLabel('Production lead (days)',{exact:true})).toBeHidden();
+  await expect(form.getByLabel('Purchase lead (days)',{exact:true})).toBeVisible();
+  await expect(form.getByLabel('Can volume (mL)',{exact:true})).toBeVisible();
+  await form.getByLabel('Cans',{exact:true}).uncheck();
+  await expect(form.getByLabel('Draft / kegs',{exact:true})).toHaveJSProperty('validationMessage','Enable at least one sales format');
+  await form.getByLabel('Cans',{exact:true}).check();
+  await form.getByLabel('Can volume (mL)',{exact:true}).fill('473');
+  const name=await form.getByLabel('Name',{exact:true}).inputValue();
+  await form.getByRole('button',{name:'Save beer'}).click();
+  await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
+  const details=page.locator('details').filter({has:page.locator('summary').getByText(name,{exact:true})});
+  await details.locator('summary').click();
+  await expect(details.getByLabel('Draft / kegs',{exact:true})).not.toBeChecked();
+  await expect(details.getByLabel('Cans',{exact:true})).toBeChecked();
+  await expect(details.getByLabel('Can volume (mL)',{exact:true})).toHaveValue('473');
+  await form.getByLabel('Supply type',{exact:true}).selectOption('house_brewed');
+  await form.getByLabel('Can inventory method',{exact:true}).selectOption('on_demand');
+  await expect(form.getByLabel('Canning loss (%)',{exact:true})).toBeVisible();
+  await form.getByLabel('Draft / kegs',{exact:true}).uncheck();
+  await expect(form.getByLabel('Keg volume (mL)',{exact:true})).toBeVisible();
+});
