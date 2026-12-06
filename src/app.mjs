@@ -444,26 +444,36 @@ async function historicalImport() {
 }
 
 async function historicalDashboard() {
-  const [rows, seasonal, backtest] = await Promise.all([api('history/monthly'),api('history/monthly/seasonality'),api('history/monthly/backtest')]);
+  const [history, seasonal, backtest] = await Promise.all([api('history/monthly/unified'),api('history/monthly/seasonality'),api('history/monthly/backtest')]);
+  const rows = history.rows;
   const channels = [['taproom','Taproom draft','taproom_ml'],['distribution_keg','Distribution kegs','distribution_keg_ml'],['distribution_can','Distribution cans','distribution_can_ml']];
   const nodes = [text('h2','Historical sales dashboard'),text('p','Monthly aggregate sold volumes, not inventory or beer-specific demand. Missing months are not zero sales.')];
   if (!rows.length) return [...nodes,text('p','Import historical sales to see trends.')];
+  nodes.push(text('p','Last successful POS sync: '+(history.last_successful_sync || 'Not available')),
+    text('p','POS coverage is unverified. Receipt activity does not establish complete history. Imported totals take precedence for overlapping months.'));
+  if (history.invalid_receipts) nodes.push(text('p','Invalid POS receipts: '+history.invalid_receipts));
   const byMonth = new Map(rows.map(r=>[r.month,r]));
+  const complete = r=>r.status==='complete';
+  const source = r=>r.source==='csv'?'Imported CSV':'Loyverse POS';
+  const coverage = r=>r.source==='csv'?'Imported month':(r.first_receipt_day||'Unknown')+' to '+(r.last_receipt_day||'Unknown');
   const years = [...new Set(rows.map(r=>r.month.slice(0,4)))].sort();
   const total = rows.reduce((sum,r)=>sum+r.total_ml,0);
-  nodes.push(text('p',rows.length+' imported months · '+liters(total)+' total sold volume'));
-  nodes.push(text('h3','Annual volumes (imported months only)'),table(['Year','Months',...channels.map(c=>c[1]),'Total'],years.map(year=>{
+  nodes.push(text('p',rows.length+' months with data · '+liters(total)+' observed net sales'));
+  nodes.push(text('h3','Annual observed volumes (may include partial months)'),table(['Year','Months','Complete months',...channels.map(c=>c[1]),'Total'],years.map(year=>{
     const group = rows.filter(r=>r.month.startsWith(year+'-'));
-    return [year,group.length,...channels.map(c=>liters(group.reduce((sum,r)=>sum+r[c[2]],0))),liters(group.reduce((sum,r)=>sum+r.total_ml,0))];
+    return [year,group.length,group.filter(complete).length,...channels.map(c=>liters(group.reduce((sum,r)=>sum+r[c[2]],0))),liters(group.reduce((sum,r)=>sum+r.total_ml,0))];
   })));
   const previous = row=>byMonth.get(String(Number(row.month.slice(0,4))-1)+row.month.slice(4));
   const yoy = row=> {
     const prior=previous(row);
-    return !prior || prior.total_ml===0 ? 'Not comparable' : ((row.total_ml/prior.total_ml-1)*100).toFixed(1)+'%';
+    return !prior || !complete(row) || !complete(prior) || prior.total_ml<=0 ? 'Not comparable' : ((row.total_ml/prior.total_ml-1)*100).toFixed(1)+'%';
   };
-  nodes.push(text('h3','Monthly sales and year-over-year comparison'),table(['Month',...channels.map(c=>c[1]),'Total','YoY total'],rows.map(r=>[r.month.slice(0,7),...channels.map(c=>liters(r[c[2]])),liters(r.total_ml),yoy(r)])));
+  nodes.push(text('h3','Monthly sales and year-over-year comparison'),table(['Month','Source','Status','Observed dates',...channels.map(c=>c[1]),'Total','YoY total'],rows.map(r=>[r.month.slice(0,7),source(r),r.status,coverage(r),...channels.map(c=>liters(r[c[2]])),liters(r.total_ml),yoy(r)])));
+  const diagnosticRows = rows.map(r=>r.pos_observation || (r.source==='pos'?r:null)).filter(Boolean);
+  if (diagnosticRows.length) nodes.push(text('h3','POS receipt diagnostics'),table(['Month','Observed net POS volume','Unmapped lines','Invalid lines'],diagnosticRows.map(r=>[r.month.slice(0,7),liters(r.total_ml),r.unmapped_lines,r.invalid_lines])));
+  const minimum = Math.min(0,...rows.map(r=>r.total_ml));
   const maximum = Math.max(1,...rows.map(r=>r.total_ml));
-  nodes.push(text('h3','Monthly volume trend'),el('div',{className:'editor'},...rows.map(r=>el('div',{},text('span',r.month.slice(0,7)+' · '+liters(r.total_ml)),el('meter',{min:0,max:maximum,value:r.total_ml,ariaLabel:r.month.slice(0,7)+' sold volume'})))));
+  nodes.push(text('h3','Monthly volume trend'),el('div',{className:'editor'},...rows.map(r=>el('div',{},text('span',r.month.slice(0,7)+' · '+liters(r.total_ml)),el('meter',{min:minimum,max:maximum,value:r.total_ml,ariaLabel:r.month.slice(0,7)+' sold volume'})))));
   nodes.push(text('h3','Historical seasonal factors'),text('p','1.00 = normal demand. Profiles use complete years only; factors are not standalone beer forecasts.'));
   for (const [key,label] of channels) {
     const profile=seasonal.profiles[key];
