@@ -22,6 +22,21 @@ class Beer(BaseModel):
     supply_type: Literal['house_brewed', 'purchased'] = 'house_brewed'
     supplier: str = Field(default='', max_length=120)
     purchase_lead_days: int = Field(default=7, ge=0, le=365)
+    draft_enabled: bool = True
+    can_enabled: bool = True
+    can_inventory_mode: Literal["separate", "on_demand"] = "separate"
+    can_ml: int = Field(default=355, gt=0, le=10000)
+    can_loss_bps: int = Field(default=0, ge=0, lt=10000)
+
+    @model_validator(mode="after")
+    def validate_formats(self):
+        if not self.draft_enabled and not self.can_enabled:
+            raise ValueError("Enable at least one sales format")
+        if self.can_inventory_mode == "on_demand" and (
+            not self.can_enabled or self.supply_type == "purchased"
+        ):
+            raise ValueError("On-demand cans require enabled house-brewed cans")
+        return self
 
 
 class Mapping(BaseModel):
@@ -59,8 +74,8 @@ def catalog_router(database):
         try:
             with connection(database) as db:
                 cursor = db.execute("""INSERT INTO beers
-                    (name, style, keg_ml, loss_bps, lead_days, safety_days, batch_yield_ml, active, supply_type, supplier, purchase_lead_days)
-                    VALUES (:name, :style, :keg_ml, :loss_bps, :lead_days, :safety_days, :batch_yield_ml, :active, :supply_type, :supplier, :purchase_lead_days)""",
+                    (name, style, keg_ml, loss_bps, lead_days, safety_days, batch_yield_ml, active, supply_type, supplier, purchase_lead_days, draft_enabled, can_enabled, can_inventory_mode, can_ml, can_loss_bps)
+                    VALUES (:name, :style, :keg_ml, :loss_bps, :lead_days, :safety_days, :batch_yield_ml, :active, :supply_type, :supplier, :purchase_lead_days, :draft_enabled, :can_enabled, :can_inventory_mode, :can_ml, :can_loss_bps)""",
                     beer.model_dump())
                 return {"id": cursor.lastrowid, **beer.model_dump()}
         except sqlite3.IntegrityError:
@@ -70,10 +85,20 @@ def catalog_router(database):
     def update_beer(beer_id: int, beer: Beer):
         try:
             with connection(database) as db:
+                db.execute("BEGIN IMMEDIATE")
+                old = db.execute("SELECT * FROM beers WHERE id=?", (beer_id,)).fetchone()
+                if old and any(old[key] != getattr(beer, key) for key in
+                               ("draft_enabled", "can_enabled", "can_inventory_mode")):
+                    if db.execute("SELECT 1 FROM stock_events WHERE beer_id=? LIMIT 1", (beer_id,)).fetchone() or db.execute(
+                        "SELECT 1 FROM product_mappings WHERE beer_id=? LIMIT 1", (beer_id,)
+                    ).fetchone() or db.execute("SELECT 1 FROM batches WHERE beer_id=? LIMIT 1", (beer_id,)).fetchone():
+                        raise HTTPException(409, "Existing stock, batches or mappings require reconciliation before changing sales formats")
                 cursor = db.execute("""UPDATE beers SET name=:name, style=:style,
                     keg_ml=:keg_ml, loss_bps=:loss_bps, lead_days=:lead_days,
                     safety_days=:safety_days, batch_yield_ml=:batch_yield_ml, active=:active,
                     supply_type=:supply_type, supplier=:supplier, purchase_lead_days=:purchase_lead_days
+                    , draft_enabled=:draft_enabled, can_enabled=:can_enabled,
+                    can_inventory_mode=:can_inventory_mode, can_ml=:can_ml, can_loss_bps=:can_loss_bps
                     WHERE id=:id""", {"id": beer_id, **beer.model_dump()})
                 if not cursor.rowcount:
                     raise HTTPException(404, "Beer not found")
