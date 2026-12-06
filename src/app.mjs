@@ -751,6 +751,33 @@ async function historicalDashboard() {
   return nodes;
 }
 
+async function posMonitor() {
+  const [worker,history]=await Promise.allSettled([api('worker/status'),api('pos/history')]);
+  const w=worker.status==='fulfilled'?worker.value:{state:'unavailable',jobs:{}};
+  const h=history.status==='fulfilled'?history.value:null;
+  const job=w.jobs?.['POS sync'];
+  const age=w.heartbeat_at?Date.now()-Date.parse(w.heartbeat_at):NaN;
+  const freshness=Number.isFinite(age)&&age>=-60000?(age>180000?'Heartbeat older than 3 minutes':'Recent heartbeat'):'Heartbeat unavailable';
+  const nodes=[text('h2','POS monitoring'),text('p','Operational diagnostics only; no raw receipts or credentials. All timestamps are UTC or ISO offsets.'),
+    table(['Worker metric','Value'],[
+      ['Worker state',w.state],['Heartbeat',w.heartbeat_at],['Heartbeat observation',freshness],
+      ['Active job',w.active_job??'None reported'],['Last successful POS job',job?.last_success_at],
+      ['Last start',job?.last_started_at],['Last finish',job?.last_finished_at],['Next scheduled run',job?.next_run_at],
+      ['Consecutive failures',job?.consecutive_failures],['Last error category',job?.last_error_type],
+      ['Last duration (ms)',job?.last_duration_ms],['Progress',w.active_job==='POS sync'?'Running; page-level progress unavailable':'Not reported']
+    ])];
+  if(!job) nodes.push(text('p','POS worker job unavailable or not configured.'));
+  if(!h) return [...nodes,text('p','Receipt diagnostics unavailable.')];
+  nodes.push(text('h3','Receipt coverage'),text('p',h.warning),
+    table(['Receipt metric','Value'],[['Watermark',h.watermark],['Freshness',h.sync_current?'Current':'Stale or missing'],
+      ['Historical completeness',h.completeness],['First observed day',h.first_receipt_day],['Last observed day',h.last_receipt_day],
+      ['Days with receipts',h.days_with_receipts],['Trailing receipt-free days',h.trailing_receipt_free_days],
+      ...Object.entries(h.receipt_counts??{}).map(([k,v])=>[k,v])]),
+    text('h3','Observed gaps (7 or more days)'),
+    h.receipt_free_gaps?.length?table(['Start','End','Days'],h.receipt_free_gaps.map(g=>[g.start,g.end,g.days])):text('p','No long gaps reported; this does not verify completeness.'));
+  return nodes;
+}
+
 async function operationalLogs() {
   const token = generation;
   const source = field('Log source','source','select','app',[['app','Application'],['worker','Worker']]);
@@ -809,7 +836,7 @@ async function operationalLogs() {
     el('div',{className:'editor'},el('div',{className:'fields'},source,severity,live),refresh,older,exportButton),notice,output];
 }
 
-const views = {Overview:overview,'Logs':operationalLogs,Forecasts:forecasts,Inventory:inventory,Beers:beers,'POS mappings':mappings,Production:production,'Historical import':historicalImport,'Historical sales':historicalDashboard};
+const views = {Overview:overview,'POS monitor':posMonitor,'Logs':operationalLogs,Forecasts:forecasts,Inventory:inventory,Beers:beers,'POS mappings':mappings,Production:production,'Historical import':historicalImport,'Historical sales':historicalDashboard};
 const nav = el('nav',{className:'tabs',ariaLabel:'Brewery operations'});
 for (const name of Object.keys(views)) nav.append(el('button',{type:'button',textContent:name,onclick:()=>render(name)}));
 nav.append(el('button',{type:'button',textContent:'Refresh',onclick:()=>render(current)}));
