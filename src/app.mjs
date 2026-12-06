@@ -139,6 +139,18 @@ async function overview() {
     text('p',forecast.unmapped_variants.length+' unmapped POS variants · '+forecast.invalid_receipt_count+' invalid receipts')];
 }
 
+function depletionChart(f) {
+  const baseline=f.depletion_trajectory??[], conditional=f.conditional_trajectory??[];
+  if(!baseline.length) return text('p','Stock trajectory unavailable: count or demand history missing.');
+  const max=Math.max(1,...[...baseline,...conditional].map(p=>Math.max(p.opening_ml+p.arrival_ml,p.closing_ml)));
+  const graph=(label,points)=>el('details',{className:'editor'},text('summary',label),
+    ...points.map(p=>el('div',{},text('span',p.date+' · '+liters(p.closing_ml)+(p.stockout?' · First stockout':'')),
+      el('meter',{min:0,max,value:p.closing_ml,ariaLabel:label+' '+p.date}),
+      ...(p.arrival_ml?[text('p','Conditional arrival: '+liters(p.arrival_ml))]:[]))));
+  return el('section',{},text('h4','Daily stock projection'),text('p','Up to 90 days; closing balances stop at first depletion. Scheduled supply is conditional, not inventory.'),
+    graph('Without scheduled supply',baseline),graph('With scheduled supply',conditional));
+}
+
 async function forecasts() {
   const data = await api('forecasts');
   const settings = form('Forecast demand settings', [field('Include external keg distribution in stock demand','include_keg_distribution','checkbox',data.settings?.include_keg_distribution ?? true)], 'Save forecast settings', f=>api('forecast/settings','PUT',{include_keg_distribution:f.include_keg_distribution.checked}));
@@ -160,7 +172,7 @@ async function forecasts() {
       ({draft:'Taproom draft',distribution:'Distribution kegs',can:'Packaged cans'})[channel]+': '+(detail.forecast ? liters(detail.forecast.daily_ml)+' / day' : detail.status.replaceAll('_',' ')))),
     text('p', f.provisional ? 'Provisional: incomplete or stale data.' : 'Historical stock availability may be incomplete.'),
     ...(f.with_scheduled_supply?.stockout_date ? [text('p','Conditional stockout with scheduled supply: '+f.with_scheduled_supply.stockout_date),text('p','Conditional brew date: '+f.with_scheduled_supply.brew_date)] : []),
-    ...(f.scheduled_receipts??[]).map(r=>text('p','Planned receipt: '+r.ready_date+' · '+liters(r.volume_ml)))));
+    ...(f.scheduled_receipts??[]).map(r=>text('p','Planned receipt: '+r.ready_date+' · '+liters(r.volume_ml))),depletionChart(f)));
   return [text('h2','Demand forecasts'), text('p','As of ' + data.as_of), settings, text('p','Excluding distribution changes projected demand only; recorded sales and physical stock deductions remain unchanged. Separate channel estimates remain visible.'), ...warnings.map(w => el('p',{className:'warning',textContent:w})),
     cards.length ? el('div',{className:'cards'},...cards) : text('p','Add beers and import sales to begin forecasting.')];
 }

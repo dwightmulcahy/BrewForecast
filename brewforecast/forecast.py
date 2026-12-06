@@ -262,6 +262,46 @@ def channel_forecast(db, beer, channel, volumes, first, today, tz, monthly_rows)
             "observed_volume_ml": sum(values)}
 
 
+def depletion_trajectory(stock, model, today, receipts=(), *, horizon=90):
+    """Bounded end-of-day physical balance; never resume after first stockout.
+
+    Use the selected model's calendar profile. An existing zero/negative count
+    is already depleted. Receipts arriving at an exact constant-rate
+    depletion boundary cannot avert that first stockout (project_with_receipts).
+    """
+    if stock is None or model is None:
+        return []
+    balance = max(0, stock)
+    arrivals = defaultdict(float)
+    for receipt in receipts:
+        arrivals[receipt["ready_date"]] += receipt["volume_ml"]
+    combined = model.get("month_weekday_profile_ml")
+    monthly = model.get("monthly_profile_ml")
+    weekly = model.get("daily_profile_ml")
+    points = []
+    for offset in range(horizon):
+        day = today + timedelta(days=offset)
+        key = day.isoformat()
+        if balance <= 0:
+            points.append({"date": key, "opening_ml": 0, "arrival_ml": 0,
+                           "demand_ml": 0, "closing_ml": 0, "stockout": True})
+            break
+        arrival = arrivals[key]
+        demand = (combined[day.month-1][day.weekday()] if combined is not None else
+                  monthly[day.month-1] if monthly is not None else
+                  weekly[offset % 7] if weekly is not None else model["daily_ml"])
+        opening = balance
+        balance += arrival
+        depleted = demand > 0 and balance <= demand
+        balance = max(0, balance-demand)
+        points.append({"date": key, "opening_ml": round(opening, 2),
+                       "arrival_ml": round(arrival, 2), "demand_ml": round(demand, 2),
+                       "closing_ml": round(balance, 2), "stockout": depleted})
+        if depleted:
+            break
+    return points
+
+
 def forecasts(db, *, now=None, tz=None):
     now = now or datetime.now(timezone.utc)
     tz = tz or ZoneInfo(os.environ.get("TZ", "America/Costa_Rica"))
@@ -345,6 +385,8 @@ def forecasts(db, *, now=None, tz=None):
             else:
                 row["with_scheduled_supply"] = project_with_receipts(state["volume_ml"], model["daily_ml"],
                     beer["lead_days"], beer["safety_days"], today, row["scheduled_receipts"])
+        row["depletion_trajectory"] = depletion_trajectory(state["volume_ml"], model, today)
+        row["conditional_trajectory"] = depletion_trajectory(state["volume_ml"], model, today, row["scheduled_receipts"])
         result.append(row)
     return {"settings": settings, "as_of": today.isoformat(), "stale_sales": stale, "receipt_history": history, "unmapped_variants": snapshot["unmapped_variants"],
             "invalid_receipt_count": snapshot["invalid_receipt_count"], "forecasts": result}
