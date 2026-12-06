@@ -29,3 +29,25 @@ test('beer sales formats and purchased cans persist', async ({page}) => {
   await form.getByLabel('Draft / kegs',{exact:true}).uncheck();
   await expect(form.getByLabel('Keg volume (mL)',{exact:true})).toBeVisible();
 });
+
+
+test('operator reconciles physical counts before changing existing formats', async ({page}) => {
+  await page.goto('/');
+  const name='Synthetic reconciliation '+Date.now();
+  const created=await page.request.post('/api/beers',{headers:{'X-BrewForecast-Request':'1'},data:{name}});
+  expect(created.status()).toBe(201);
+  await page.getByRole('button',{name:'Beers',exact:true}).click();
+  const details=page.locator('details').filter({has:page.locator('summary').getByText(name,{exact:true})});
+  await details.locator('summary').click();
+  await details.getByLabel('Can inventory method',{exact:true}).selectOption('on_demand');
+  await details.getByRole('button',{name:'Preview inventory reconciliation'}).click();
+  await expect(details.getByText('Current calculated stock:',{exact:false})).toBeVisible();
+  await details.getByLabel('Actual keg stock (mL)',{exact:true}).fill('19558');
+  await details.getByLabel('Actual packaged stock (mL)',{exact:true}).fill('0');
+  await details.getByLabel('Reconciliation reason',{exact:true}).fill('Verified synthetic counts');
+  await details.getByLabel('Confirm physical counts',{exact:true}).check();
+  await details.getByRole('button',{name:'Save beer',exact:true}).click();
+  await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
+  await details.locator('summary').click();
+  await expect(details.getByLabel('Can inventory method',{exact:true})).toHaveValue('on_demand');
+});
