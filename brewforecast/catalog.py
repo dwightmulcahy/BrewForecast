@@ -86,6 +86,17 @@ class Mapping(BaseModel):
         return self
 
 
+def validate_mapping_format(db, mapping):
+    if mapping["channel"] == "ignored":
+        return
+    beer = db.execute("SELECT draft_enabled,can_enabled FROM beers WHERE id=?",
+                      (mapping["beer_id"],)).fetchone()
+    if beer is None:
+        raise HTTPException(422, "Beer not found")
+    if not beer["can_enabled" if mapping["channel"] == "can" else "draft_enabled"]:
+        raise HTTPException(422, "Sales format is not enabled for this beer")
+
+
 class MappingCorrection(BaseModel):
     expected: Mapping
     replacement: Mapping
@@ -216,6 +227,7 @@ def catalog_router(database):
                 if all(existing[key] == value for key, value in mapping.model_dump().items()):
                     return dict(existing)
                 raise HTTPException(409, "Mapping already exists; historical remapping requires reconciliation")
+            validate_mapping_format(db, mapping.model_dump())
             try:
                 db.execute("INSERT INTO product_mappings VALUES (?, ?, ?, ?)",
                            (variant_id, mapping.beer_id, mapping.serving_ml, mapping.channel))
@@ -236,6 +248,7 @@ def catalog_router(database):
                 raise HTTPException(409, "Mapping changed; reload before correcting")
             if expected == replacement:
                 return dict(old)
+            validate_mapping_format(db, replacement)
             try:
                 db.execute("""UPDATE product_mappings SET beer_id=:beer_id,
                     serving_ml=:serving_ml,channel=:channel WHERE variant_id=:variant_id""",
