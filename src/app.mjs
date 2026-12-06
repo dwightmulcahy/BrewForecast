@@ -223,6 +223,8 @@ function forecastGraph(series, unit, horizon) {
   const valid=series.flatMap(s=>s.points.map(p=>p.value)).filter(Number.isFinite);
   const max=Math.max(1,...valid), min=Math.min(0,...valid);
   const x=i=>58+i*602/Math.max(1,horizon-1);
+  const firstDate=series.flatMap(s=>s.points).map(p=>p.date).sort()[0];
+  const offset=(p,j)=>firstDate&&p.date?Math.round((Date.parse(p.date)-Date.parse(firstDate))/86400000):j;
   const y=v=>16+(max-v)*184/(max-min);
   for(let i=0;i<=4;i++){
     const v=min+(max-min)*i/4;
@@ -233,7 +235,8 @@ function forecastGraph(series, unit, horizon) {
   const legend=el('div',{className:'fields'});
   series.forEach((s,i)=>{
     const color=colors[i%colors.length];
-    legend.append(text('span',(i+1)+'. '+s.label));
+    const key=text('span',(i+1)+'. '+s.label+(s.dashed?' (dashed)':''));
+    key.style.borderLeft='4px solid '+color;key.style.paddingLeft='0.5rem';legend.append(key);
     let segment=[];
     const flush=()=>{
       if(segment.length)svg.append(node('polyline',{points:segment.join(' '),fill:'none',stroke:color,
@@ -242,8 +245,9 @@ function forecastGraph(series, unit, horizon) {
     };
     s.points.forEach((p,j)=>{
       if(!Number.isFinite(p.value)){flush();return;}
-      segment.push(x(j)+','+y(p.value));
-      const dot=node('circle',{cx:x(j),cy:y(p.value),r:3,fill:color});
+      const day=offset(p,j);
+      segment.push(x(day)+','+y(p.value));
+      const dot=node('circle',{cx:x(day),cy:y(p.value),r:3,fill:color});
       dot.append(node('title',{},s.label+' · '+p.date+' · '+p.value.toFixed(2)+' '+unit));
       svg.append(dot);
     });
@@ -277,7 +281,7 @@ function depletionChart(f) {
   const history=f.historical_demand??[];
   return el('section',{},text('h4','Daily stock projection'),text('p','Closing balances stop at first depletion. Scheduled supply is conditional, not inventory.'),
     horizon,units,output,...(history.length?[el('details',{},text('summary','Observed historical demand'),
-      forecastGraph([{label:'Observed demand',points:history.map(p=>({date:p.date,value:p.volume_ml/1000}))}],'L',history.length))]:[]));
+      forecastGraph([{label:'Observed demand',points:history.map(p=>({date:p.date,value:p.volume_ml/1000}))}],'L',Math.max(history.length,Math.round((Date.parse(history.at(-1).date)-Date.parse(history[0].date))/86400000)+1)))]:[]));
 }
 
 function breweryForecast(rows) {
@@ -294,7 +298,7 @@ function breweryForecast(rows) {
     const aggregate=[];
     for(let i=0;i<days&&active.length;i++){
       const points=active.map(r=>r.depletion_trajectory?.[i]);
-      if(modeled.length!==active.length||points.some(p=>!p))break;
+      if(modeled.length!==active.length||points.some(p=>!p)||points.some(p=>p.date!==points[0].date))break;
       aggregate.push({date:points[0].date,value:points.reduce((sum,p)=>sum+p.closing_ml/1000,0)});
     }
     if(aggregate.length)series.push({label:'Combined selected pools',points:aggregate,dashed:true});
