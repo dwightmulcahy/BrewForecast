@@ -1,6 +1,7 @@
 """Read-only monthly POS observations; activity is not proof of coverage."""
 from collections import defaultdict
-from datetime import datetime, timezone
+from hashlib import sha256
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 from zoneinfo import ZoneInfo
@@ -64,6 +65,11 @@ def pos_monthly_observations(db, *, now=None):
                 continue
             bucket["quantities"][channel] += abs(quantity) * (-1 if kind == "REFUND" else 1)
     watermark = db.execute("SELECT watermark FROM sync_state WHERE resource='receipts'").fetchone()
+    verified = {r["month"]: dict(r) for r in db.execute("SELECT * FROM pos_month_verification")}
+    for key in verified:
+        month = date.fromisoformat(key)
+        if month < today.replace(day=1):
+            months[month]
     rows = []
     for month, bucket in sorted(months.items()):
         sizes = effective_packaging(db, month)
@@ -82,6 +88,18 @@ def pos_monthly_observations(db, *, now=None):
             result[volume_key] = int((bucket["quantities"][channel] * sizes[size_key]).quantize(
                 Decimal("1"), rounding=ROUND_HALF_UP))
         result["total_ml"] = sum(result[k] for k in ("taproom_ml", "distribution_keg_ml", "distribution_can_ml"))
+        # Bind approval to the observed quantities, dates and mapping quality.
+        # A late receipt or mapping correction must not silently preserve approval.
+        result["fingerprint"] = sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
+        approval = verified.get(result["month"])
+        if (approval and approval["fingerprint"] == result["fingerprint"]
+                and watermark and not invalid_receipts and not result["unmapped_lines"]
+                and not result["invalid_lines"] and month < today.replace(day=1)):
+            result["status"] = "complete"
+            result["eligible_for_seasonality"] = all(result[k] >= 0 for k in
+                ("taproom_ml", "distribution_keg_ml", "distribution_can_ml"))
+            result["verified_at"] = approval["verified_at"]
+            result["verification_note"] = approval["note"]
         rows.append(result)
     return {"rows": rows, "last_successful_sync": watermark[0] if watermark else None,
             "invalid_receipts": invalid_receipts, "coverage": "unverified"}
