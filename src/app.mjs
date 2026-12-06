@@ -552,7 +552,65 @@ async function historicalDashboard() {
   return nodes;
 }
 
-const views = {Forecasts:forecasts,Inventory:inventory,Beers:beers,'POS mappings':mappings,Production:production,'Historical import':historicalImport,'Historical sales':historicalDashboard};
+async function operationalLogs() {
+  const token = generation;
+  const source = field('Log source','source','select','app',[['app','Application'],['worker','Worker']]);
+  const severity = field('Log severity','level','select','',[['','All levels'],...['DEBUG','INFO','WARNING','ERROR','CRITICAL'].map(v=>[v,v])]);
+  const live = field('Live refresh','live','checkbox',true);
+  const output = el('div',{});
+  const notice = el('p',{role:'status'});
+  let rows=[], offset=0, next=null, busy=false, timer;
+  const exportButton = el('button',{type:'button',textContent:'Export displayed logs',disabled:true,onclick:()=>{
+    const url=URL.createObjectURL(new Blob([rows.map(r=>JSON.stringify(r)).join('\n')+'\n'],{type:'application/x-ndjson'}));
+    const link=el('a',{href:url,download:'brewforecast-'+source.querySelector('select').value+'.jsonl'});
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }});
+  const older = el('button',{type:'button',textContent:'Older logs',disabled:true,onclick:()=>load(next)});
+  const refresh = el('button',{type:'button',textContent:'Refresh logs',onclick:()=>load(0)});
+  async function load(start=0) {
+    if (busy || generation!==token) return;
+    busy=true;
+    refresh.disabled=true;
+    older.disabled=true;
+    try {
+      const params=new URLSearchParams({limit:'100',offset:String(start)});
+      const level=severity.querySelector('select').value;
+      if(level) params.set('level',level);
+      const data=await api('logs/'+source.querySelector('select').value+'?'+params);
+      if(generation!==token) return;
+      rows=data.records;
+      offset=start;
+      next=data.next_offset;
+      output.replaceChildren(table(['Time (UTC)','Level','Event','Details'],rows.map(r=>[
+        r.timestamp,r.level,r.event.replaceAll('_',' '),
+        Object.entries(r).filter(([k])=>!['timestamp','level','event'].includes(k)).map(([k,v])=>k+': '+v).join(' · ')
+      ])));
+      notice.textContent=!data.available?'Log storage unavailable.':!rows.length?'No matching log records.':
+        'Showing '+rows.length+' records from offset '+offset+(data.truncated?' · Limited recent file history':'')+(data.malformed?' · '+data.malformed+' malformed records skipped':'');
+      exportButton.disabled=!rows.length;
+      older.disabled=next===null;
+    } catch(error) {
+      rows=[]; next=null;
+      output.replaceChildren();
+      exportButton.disabled=true;
+      notice.textContent=error.message;
+    } finally { busy=false; refresh.disabled=false; }
+  }
+  function schedule() {
+    clearTimeout(timer);
+    if(generation!==token || !live.querySelector('input').checked) return;
+    timer=setTimeout(async()=>{await load(0);schedule();},5000);
+  }
+  for(const control of [source,severity]) control.querySelector('select').addEventListener('change',async()=>{await load(0);schedule();});
+  live.querySelector('input').addEventListener('change',schedule);
+  await load();
+  schedule();
+  return [text('h2','Operational logs'),text('p','Newest first. Live refresh every five seconds; pause to inspect older records. Export contains only the displayed sanitized records.'),
+    el('div',{className:'editor'},el('div',{className:'fields'},source,severity,live),refresh,older,exportButton),notice,output];
+}
+
+const views = {'Logs':operationalLogs,Forecasts:forecasts,Inventory:inventory,Beers:beers,'POS mappings':mappings,Production:production,'Historical import':historicalImport,'Historical sales':historicalDashboard};
 const nav = el('nav',{className:'tabs',ariaLabel:'Brewery operations'});
 for (const name of Object.keys(views)) nav.append(el('button',{type:'button',textContent:name,onclick:()=>render(name)}));
 nav.append(el('button',{type:'button',textContent:'Refresh',onclick:()=>render(current)}));
