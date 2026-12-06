@@ -684,8 +684,9 @@ function historyVerification() {
           field('I checked all stores and mapped beer channels in Costa Rica time, net of refunds excluding cancelled receipts','confirmed','checkbox',false)
         ];
         for (const label of reportFields.slice(1,4)) label.querySelector('input').step='any';
-        const comparison = el('div',{role:'status'});
+        const comparison = el('div',{role:'status',ariaLabel:'External report comparison'});
         const report = f => {
+          if (f.note.value.trim().length<10) throw new Error('Provide at least 10 characters of evidence.');
           if (['taproom_pints','distribution_kegs','distribution_cans'].some(k=>f[k].value===''))
             throw new Error('Enter all three independent report totals, including explicit zeros.');
           return {month:selected+'-01',timezone:'America/Costa_Rica',
