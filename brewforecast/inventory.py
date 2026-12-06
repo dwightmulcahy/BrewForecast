@@ -115,6 +115,12 @@ class EventPreview(EventRevision):
         return self
 
 
+def original_input(event):
+    if event.volume_ml is not None:
+        return {"original_quantity": None, "original_unit": None}
+    return {"original_quantity": format(event.quantity, "f"), "original_unit": event.unit}
+
+
 def editable_event(db, event_id, expected_revision, action):
     row = db.execute("SELECT * FROM stock_events WHERE id=?", (event_id,)).fetchone()
     if row is None:
@@ -138,12 +144,13 @@ def apply_event_change(db, old, action, event=None):
             raise HTTPException(422, "Inventory event key cannot be changed")
         if not db.execute("SELECT id FROM beers WHERE id=?", (event.beer_id,)).fetchone():
             raise HTTPException(404, "Beer not found")
-        values = event.model_dump(exclude={"quantity", "unit"})
+        values = {**event.model_dump(exclude={"quantity", "unit"}), **original_input(event)}
         values["occurred_at"] = timestamp(event.occurred_at.isoformat())
         values["volume_ml"] = canonical_volume_ml(db, event)
         values["id"] = old["id"]
         db.execute("""UPDATE stock_events SET beer_id=:beer_id,stock_type=:stock_type,
             occurred_at=:occurred_at,kind=:kind,volume_ml=:volume_ml,note=:note,
+            original_quantity=:original_quantity,original_unit=:original_unit,
             revision=revision+1 WHERE id=:id""", values)
     elif action == "delete":
         db.execute("UPDATE stock_events SET deleted_at=?,revision=revision+1 WHERE id=?",
@@ -293,21 +300,21 @@ def inventory_router(database):
 
     @router.post("/events", status_code=201)
     def add_event(event: StockEvent):
-        values = event.model_dump(exclude={"quantity", "unit"})
+        values = {**event.model_dump(exclude={"quantity", "unit"}), **original_input(event)}
         values["occurred_at"] = timestamp(event.occurred_at.isoformat())
         with connection(database) as db:
             db.execute("BEGIN IMMEDIATE")
             values["volume_ml"] = canonical_volume_ml(db, event)
             existing = db.execute("SELECT * FROM stock_events WHERE event_key=?", (event.event_key,)).fetchone()
             if existing:
-                if all(existing[k] == v for k, v in values.items()):
+                if all(Decimal(existing[k]) == Decimal(v) if k == 'original_quantity' and existing[k] is not None and v is not None else existing[k] == v for k, v in values.items()):
                     return dict(existing)
                 raise HTTPException(409, "Event key already used")
             if not db.execute("SELECT id FROM beers WHERE id=?", (event.beer_id,)).fetchone():
                 raise HTTPException(404, "Beer not found")
             cursor = db.execute("""INSERT INTO stock_events
-                (event_key,beer_id,stock_type,occurred_at,kind,volume_ml,note,recorded_at)
-                VALUES (:event_key,:beer_id,:stock_type,:occurred_at,:kind,:volume_ml,:note,:recorded_at)""",
+                (event_key,beer_id,stock_type,occurred_at,kind,volume_ml,note,recorded_at,original_quantity,original_unit)
+                VALUES (:event_key,:beer_id,:stock_type,:occurred_at,:kind,:volume_ml,:note,:recorded_at,:original_quantity,:original_unit)""",
                 {**values, "recorded_at": timestamp(datetime.now(timezone.utc).isoformat())})
             result = dict(db.execute("SELECT * FROM stock_events WHERE id=?", (cursor.lastrowid,)).fetchone())
         log_event("inventory_recorded", event_id=result["id"], beer_id=result["beer_id"],

@@ -13,6 +13,8 @@ def test_settings_migrate_and_persist(tmp_path):
         db.execute("ALTER TABLE beers DROP COLUMN purchase_lead_days")
         db.execute("ALTER TABLE beers DROP COLUMN supplier")
         db.execute("ALTER TABLE beers DROP COLUMN supply_type")
+        db.execute("ALTER TABLE stock_events DROP COLUMN original_unit")
+        db.execute("ALTER TABLE stock_events DROP COLUMN original_quantity")
         db.execute("DROP TABLE stock_event_audit")
         db.execute("ALTER TABLE stock_events DROP COLUMN deleted_at")
         db.execute("ALTER TABLE stock_events DROP COLUMN revision")

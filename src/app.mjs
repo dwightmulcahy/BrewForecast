@@ -230,16 +230,13 @@ async function inventory() {
           field('Beer','beer_id','select',e.beer_id,choices),
           field('Stock type','stock_type','select',e.stock_type,stockChoices),
           field('Event','kind','select',e.kind,[['count','Physical count'],['packaged','Packaged'],['waste','Waste'],['adjustment','Adjustment'],['distribution','Distribution (not in POS)']]),
-          field('Quantity','quantity','number',Math.abs(e.volume_ml)),
-          field('Unit','unit','select','ml',e.stock_type==='can'?canUnits:draftUnits),
+          field('Quantity','quantity','number',e.original_quantity ?? (e.kind==='adjustment'?e.volume_ml:Math.abs(e.volume_ml))),
+          field('Unit','unit','select',e.original_unit ?? 'ml',e.stock_type==='can'?canUnits:draftUnits),
           field('Local date/time','occurred_at','datetime-local',local),
           field('Reason / reference','note','text',e.note)
         ];
         const edit = form('Edit inventory event #'+e.id,editorFields,'Save changes',async f=>{
-          let amount = f.quantity.value;
-          if (e.kind==='adjustment' && e.volume_ml<0 && f.kind.value==='adjustment' && !amount.startsWith('-')) {
-            amount='-'+amount;
-          }
+          const amount = f.quantity.value;
           const updated = {event_key:e.event_key,beer_id:Number(f.beer_id.value),
             stock_type:f.stock_type.value,kind:f.kind.value,quantity:amount,unit:f.unit.value,
             occurred_at:new Date(f.occurred_at.value).toISOString(),note:f.note.value};
@@ -267,7 +264,7 @@ async function inventory() {
       }
     }
     return [e.occurred_at,beers.find(b=>b.id===e.beer_id)?.name,e.stock_type,
-      e.kind+(deleted?' (deleted)':''),liters(e.volume_ml),e.note,controls];
+      e.kind+(deleted?' (deleted)':''),e.original_unit && e.original_quantity != null ? el('div',{},text('strong',e.original_quantity+' '+e.original_unit),text('p',liters(e.volume_ml))) : el('div',{},text('span',liters(e.volume_ml)),text('p','Legacy / original unit unknown')),e.note,controls];
   });
   return [text('h2','Inventory'),text('p','Counts are physical baselines. Enter distribution only if it is not recorded in the POS.'),
     table(['Beer','Stock','Volume','Sixtel equivalents','Counted at'],data.stocks.map(s=>[s.name,s.stock_type,liters(s.volume_ml),s.stock_type==='draft'&&s.volume_ml!=null?(s.volume_ml/s.keg_ml).toFixed(2):null,s.counted_at])),

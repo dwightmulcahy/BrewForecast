@@ -58,6 +58,8 @@ def test_schema_upgrade(tmp_path):
         db.execute("ALTER TABLE beers DROP COLUMN purchase_lead_days")
         db.execute("ALTER TABLE beers DROP COLUMN supplier")
         db.execute("ALTER TABLE beers DROP COLUMN supply_type")
+        db.execute("ALTER TABLE stock_events DROP COLUMN original_unit")
+        db.execute("ALTER TABLE stock_events DROP COLUMN original_quantity")
         db.execute("DROP TABLE stock_event_audit")
         db.execute("ALTER TABLE stock_events DROP COLUMN deleted_at")
         db.execute("ALTER TABLE stock_events DROP COLUMN revision")
@@ -69,6 +71,6 @@ def test_schema_upgrade(tmp_path):
     initialize(database)
     initialize(database)
     with connection(database) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 12
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 13
         assert db.execute("SELECT name FROM beers").fetchone()[0] == "Test"
         assert db.execute("SELECT COUNT(*) FROM monthly_sales").fetchone()[0] == 0
