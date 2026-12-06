@@ -42,7 +42,7 @@ def test_configuration_and_privacy():
 
 def test_requests(tmp_path):
     stream = io.StringIO()
-    with patch("brewforecast.api.configure_logging", lambda: configure_logging({"LOG_LEVEL":"DEBUG"},stream)):
+    with patch("brewforecast.api.configure_logging", lambda **kwargs: configure_logging({"LOG_LEVEL":"DEBUG"},stream)):
         with TestClient(create_app(tmp_path/"db", credentials=("admin","secret"))) as client:
             assert client.get("/health?password=secret").status_code == 200
             assert client.get("/api/beers?token=secret").status_code == 401
@@ -78,6 +78,63 @@ def test_failure_logging(monkeypatch):
             notifications.main()
         rows = records(stream)
         assert [r["outcome"] for r in rows] == ["failed","failed","sent","suppressed"]
+        assert "secret" not in stream.getvalue()
+    finally:
+        configure_logging({})
+
+
+def test_private_rotation_and_stdout(tmp_path):
+    stream = io.StringIO()
+    config = {"BREWFORECAST_LOG_MAX_BYTES":"1024", "BREWFORECAST_LOG_BACKUPS":"2"}
+    try:
+        configure_logging(config, stream, source="app", database=tmp_path/"db")
+        for i in range(100):
+            event("http_request", status=200, route="/api/health", authorization="secret")
+        directory = tmp_path/"logs"
+        assert {p.name for p in directory.iterdir()} == {"app.jsonl", "app.jsonl.1", "app.jsonl.2"}
+        assert directory.stat().st_mode & 0o777 == 0o700
+        for p in directory.iterdir():
+            assert p.stat().st_mode & 0o777 == 0o600
+            assert p.stat().st_size <= 1024
+            assert "secret" not in p.read_text()
+            assert all(json.loads(line)["event"] == "http_request" for line in p.read_text().splitlines())
+        assert len(records(stream)) == 100
+        configure_logging(config, stream, source="worker", database=tmp_path/"db")
+        event("worker_start")
+        assert json.loads((directory/"worker.jsonl").read_text())["event"] == "worker_start"
+    finally:
+        configure_logging({})
+
+
+def test_log_storage_failure_is_safe(tmp_path):
+    stream = io.StringIO()
+    directory = tmp_path/"logs"
+    directory.mkdir()
+    target = tmp_path/"private"
+    target.write_text("secret")
+    (directory/"app.jsonl").symlink_to(target)
+    try:
+        configure_logging({}, stream, source="app", database=tmp_path/"db")
+        event("app_start")
+        assert [r["event"] for r in records(stream)] == ["log_storage_unavailable","app_start"]
+        assert target.read_text() == "secret"
+        configure_logging({"BREWFORECAST_LOG_BACKUPS":"0"}, stream, source="worker", database=tmp_path/"db")
+        assert records(stream)[-1]["event"] == "log_storage_unavailable"
+        with pytest.raises(ValueError):
+            configure_logging({}, stream, source="other", database=tmp_path/"db")
+    finally:
+        configure_logging({})
+
+
+def test_rotating_handler_emit_failure(tmp_path):
+    from brewforecast.logging_config import PrivateRotatingHandler
+    stream = io.StringIO()
+    try:
+        configure_logging({},stream,source="app",database=tmp_path/"db")
+        with patch.object(PrivateRotatingHandler,"shouldRollover",side_effect=OSError("secret")):
+            event("app_start")
+            event("app_stop")
+        assert [r["event"] for r in records(stream)] == ["app_start","log_storage_unavailable","app_stop"]
         assert "secret" not in stream.getvalue()
     finally:
         configure_logging({})
