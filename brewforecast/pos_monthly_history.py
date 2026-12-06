@@ -1,0 +1,100 @@
+"""Read-only monthly POS observations; activity is not proof of coverage."""
+from collections import defaultdict
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import json
+from zoneinfo import ZoneInfo
+
+from brewforecast.loyverse import LoyverseError
+from brewforecast.packaging import effective_packaging
+from brewforecast.sync import timestamp
+
+TZ = ZoneInfo("America/Costa_Rica")
+CHANNELS = {"draft": ("taproom_pints", "pint_ml"),
+            "distribution": ("distribution_kegs", "keg_ml"),
+            "can": ("distribution_cans", "can_ml")}
+
+
+def pos_monthly_observations(db, *, now=None):
+    now = now or datetime.now(timezone.utc)
+    today = now.astimezone(TZ).date()
+    mappings = {r["variant_id"]: r["channel"] for r in
+                db.execute("SELECT variant_id,channel FROM product_mappings")}
+    months = defaultdict(lambda: {"quantities": defaultdict(Decimal),
+                                 "first_receipt_day": None, "last_receipt_day": None,
+                                 "unmapped_lines": 0, "invalid_lines": 0})
+    invalid_receipts = 0
+    for row in db.execute("SELECT payload FROM pos_records WHERE resource='receipts'"):
+        receipt = json.loads(row[0])
+        try:
+            instant = datetime.fromisoformat(timestamp(receipt.get("receipt_date") or receipt.get("created_at")))
+        except LoyverseError:
+            invalid_receipts += 1
+            continue
+        if instant > now:
+            invalid_receipts += 1
+            continue
+        day = instant.astimezone(TZ).date()
+        month = day.replace(day=1)
+        bucket = months[month]
+        iso = day.isoformat()
+        bucket["first_receipt_day"] = min(bucket["first_receipt_day"] or iso, iso)
+        bucket["last_receipt_day"] = max(bucket["last_receipt_day"] or iso, iso)
+        if receipt.get("cancelled_at"):
+            continue
+        kind = receipt.get("receipt_type")
+        if kind not in ("SALE", "REFUND"):
+            invalid_receipts += 1
+            continue
+        for line in receipt.get("line_items", []):
+            channel = mappings.get(line.get("variant_id"))
+            if channel == "ignored":
+                continue
+            if channel not in CHANNELS:
+                bucket["unmapped_lines"] += 1
+                continue
+            try:
+                quantity = Decimal(str(line.get("quantity")))
+                if not quantity.is_finite() or not 0 < abs(quantity) <= 1000000:
+                    raise ValueError("Invalid quantity")
+                if kind == "SALE" and quantity < 0:
+                    raise ValueError("Negative sale")
+            except (InvalidOperation, ValueError):
+                bucket["invalid_lines"] += 1
+                continue
+            bucket["quantities"][channel] += abs(quantity) * (-1 if kind == "REFUND" else 1)
+    watermark = db.execute("SELECT watermark FROM sync_state WHERE resource='receipts'").fetchone()
+    rows = []
+    for month, bucket in sorted(months.items()):
+        sizes = effective_packaging(db, month)
+        result = {"month": month.isoformat(), "source": "pos",
+                  "status": "partial" if month == today.replace(day=1) else "unverified",
+                  "eligible_for_seasonality": False,
+                  "first_receipt_day": bucket["first_receipt_day"],
+                  "last_receipt_day": bucket["last_receipt_day"],
+                  "unmapped_lines": bucket["unmapped_lines"], "invalid_lines": bucket["invalid_lines"]}
+        for channel, (quantity_key, size_key) in CHANNELS.items():
+            result[quantity_key] = float(bucket["quantities"][channel])
+            result[size_key] = sizes[size_key]
+        for channel, (quantity_key, size_key) in CHANNELS.items():
+            volume_key = {"draft": "taproom_ml", "distribution": "distribution_keg_ml",
+                          "can": "distribution_can_ml"}[channel]
+            result[volume_key] = int((bucket["quantities"][channel] * sizes[size_key]).quantize(
+                Decimal("1"), rounding=ROUND_HALF_UP))
+        result["total_ml"] = sum(result[k] for k in ("taproom_ml", "distribution_keg_ml", "distribution_can_ml"))
+        rows.append(result)
+    return {"rows": rows, "last_successful_sync": watermark[0] if watermark else None,
+            "invalid_receipts": invalid_receipts, "coverage": "unverified"}
+
+
+def reconcile_months(csv_rows, pos_rows):
+    """Prefer imported completed totals over unverified POS observations."""
+    by_month = {r["month"]: {**r, "source": "csv", "status": "complete",
+                             "eligible_for_seasonality": True} for r in csv_rows}
+    for row in pos_rows:
+        month = row["month"]
+        if month in by_month:
+            by_month[month]["pos_observation"] = row
+        else:
+            by_month[month] = row
+    return [by_month[m] for m in sorted(by_month)]

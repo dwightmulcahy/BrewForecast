@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from brewforecast.db import connection
+from brewforecast.pos_monthly_history import pos_monthly_observations, reconcile_months
 from brewforecast.monthly_csv import CsvPreview, parse_monthly_csv
 from brewforecast.packaging import effective_packaging
 from brewforecast.historical_seasonality import historical_profiles
@@ -59,6 +60,14 @@ def monthly_history_router(database):
     def history():
         with connection(database) as db:
             return [summary(row) for row in db.execute("SELECT * FROM monthly_sales ORDER BY month")]
+
+    @router.get("/unified")
+    def unified():
+        with connection(database) as db:
+            db.execute("BEGIN")
+            imported = [summary(row) for row in db.execute("SELECT * FROM monthly_sales ORDER BY month")]
+            pos = pos_monthly_observations(db)
+            return {**pos, "rows": reconcile_months(imported, pos["rows"])}
 
     @router.get("/seasonality")
     def seasonality(as_of: date | None = None):
