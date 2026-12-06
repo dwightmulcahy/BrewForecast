@@ -108,6 +108,37 @@ const beerEditor = b => {
     f => api('beers' + (b.id ? '/' + b.id : ''), b.id ? 'PUT' : 'POST', beerPayload(f)));
 };
 
+async function overview() {
+  const [forecast, stock, batches, history, worker] = await Promise.all([
+    api('forecasts'),api('inventory'),api('production/batches'),api('history/monthly/unified'),api('worker/status')
+  ]);
+  const currentMonth=forecast.as_of.slice(0,7)+'-01';
+  const month=history.rows.find(r=>r.month===currentMonth);
+  const previous=history.rows.filter(r=>r.month<currentMonth&&r.status==='complete').at(-1);
+  const groups=['draft','can'].map(type=>{
+    const rows=stock.stocks.filter(r=>r.stock_type===type);
+    const known=rows.filter(r=>r.volume_ml!=null);
+    return [type, known.length?liters(known.reduce((sum,r)=>sum+r.volume_ml,0)):'Not counted',
+      known.length+' of '+rows.length+' stock records counted'];
+  });
+  const due=forecast.forecasts.filter(r=>r.status==='brew_now');
+  const active=batches.filter(b=>!['completed','cancelled'].includes(b.status));
+  const sync=worker.jobs?.['POS sync'];
+  const cards=[
+    ['Current month observed sales',month?liters(month.total_ml):'No observations',month?month.month.slice(0,7)+' · '+month.source+' · '+month.status:'No current-month record; not a confirmed zero'],
+    ['Last complete month sales',previous?liters(previous.total_ml):'Unavailable',previous?previous.month.slice(0,7)+' · '+previous.source:'No verified complete month'],
+    ...groups.map(([type,volume,note])=>[type==='draft'?'Draft inventory':'Can inventory',volume,note]),
+    ['Urgent supply recommendations',String(due.length),'Stock types, not distinct beers; excludes conditional incoming stock'],
+    ['Active production batches',String(active.length),'Planned and in progress; not physical stock'],
+    ['Last successful POS sync',history.last_successful_sync||'Unavailable',forecast.stale_sales?'Stale or missing receipt watermark':'Receipt watermark current; completeness not implied'],
+    ['POS worker status',sync?(sync.consecutive_failures?'Failures: '+sync.consecutive_failures:'No recorded consecutive failures'):'Unavailable',worker.state||'Unknown']
+  ];
+  return [text('h2','Brewery overview'),text('p','As of '+forecast.as_of+' · Costa Rica calendar. Volumes in liters; sales and physical inventory are independent.'),
+    el('div',{className:'cards'},...cards.map(([label,value,detail])=>el('article',{className:'forecast-card'},text('h3',label),el('strong',{textContent:value}),text('p',detail)))),
+    text('h3','Urgent stock projections'),due.length?table(['Beer','Stock type','Stockout','Supply by','Confidence'],due.map(r=>[r.name,r.stock_type,r.stockout_date,r.brew_date,r.provisional?'Provisional':'History may be partial'])):text('p','No urgent modeled stock types; insufficient history does not imply adequate stock.'),
+    text('p',forecast.unmapped_variants.length+' unmapped POS variants · '+forecast.invalid_receipt_count+' invalid receipts')];
+}
+
 async function forecasts() {
   const data = await api('forecasts');
   const settings = form('Forecast demand settings', [field('Include external keg distribution in stock demand','include_keg_distribution','checkbox',data.settings?.include_keg_distribution ?? true)], 'Save forecast settings', f=>api('forecast/settings','PUT',{include_keg_distribution:f.include_keg_distribution.checked}));
@@ -627,7 +658,7 @@ async function operationalLogs() {
     el('div',{className:'editor'},el('div',{className:'fields'},source,severity,live),refresh,older,exportButton),notice,output];
 }
 
-const views = {'Logs':operationalLogs,Forecasts:forecasts,Inventory:inventory,Beers:beers,'POS mappings':mappings,Production:production,'Historical import':historicalImport,'Historical sales':historicalDashboard};
+const views = {Overview:overview,'Logs':operationalLogs,Forecasts:forecasts,Inventory:inventory,Beers:beers,'POS mappings':mappings,Production:production,'Historical import':historicalImport,'Historical sales':historicalDashboard};
 const nav = el('nav',{className:'tabs',ariaLabel:'Brewery operations'});
 for (const name of Object.keys(views)) nav.append(el('button',{type:'button',textContent:name,onclick:()=>render(name)}));
 nav.append(el('button',{type:'button',textContent:'Refresh',onclick:()=>render(current)}));
