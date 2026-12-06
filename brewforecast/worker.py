@@ -59,7 +59,6 @@ def run(stop, env=os.environ, clock=time.monotonic, sync_job=sync, email_job=not
 
 
 def main():
-    configure_logging()
     database = os.environ.get("BREWFORECAST_DB","data/brewforecast.sqlite3")
     initialize(database)
     lock_path = Path(database).with_suffix(".worker.lock")
@@ -69,6 +68,7 @@ def main():
         except BlockingIOError:
             event("worker_locked", logging.WARNING)
             return
+        configure_logging(source="worker", database=database)
         stop = Event()
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: stop.set())
