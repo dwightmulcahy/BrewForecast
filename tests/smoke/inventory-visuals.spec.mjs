@@ -1,0 +1,30 @@
+import {test,expect} from '@playwright/test';
+import {mkdir,writeFile} from 'node:fs/promises';
+test('stock visuals retain unknown and negative balances and original units',async ({page})=>{
+  await page.coverage.startJSCoverage({resetOnNavigation:false});
+  const beers=[{id:1,name:'Test IPA',active:true},{id:2,name:'Test lager',active:true}];
+  const stocks=[{beer_id:1,name:'Test IPA',stock_type:'draft',volume_ml:-1000,keg_ml:19558,manual_delta_ml:0,pos_consumed_ml:2000},{beer_id:1,name:'Test IPA',stock_type:'can',volume_ml:null},{beer_id:2,name:'Test lager',stock_type:'draft',volume_ml:1000,keg_ml:19558,manual_delta_ml:1000,pos_consumed_ml:0},{beer_id:2,name:'Test lager',stock_type:'can',volume_ml:5000,manual_delta_ml:0,pos_consumed_ml:0}];
+  const event={beer_id:1,stock_type:'draft',occurred_at:'2026-12-06T12:00:00Z',note:'Synthetic',volume_ml:19558,kind:'count',original_quantity:'1',original_unit:'sixtel'};
+  await page.route('**/api/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/inventory')) return route.fulfill({json:{stocks,unmapped_variants:[]}});
+    if(path.endsWith('/events')) return route.fulfill({json:[{...event,id:1},{...event,id:2,deleted_at:'2026-12-06T13:00:00Z'},{...event,id:3,beer_id:2,stock_type:'can',kind:'packaged',volume_ml:5000,original_quantity:null,original_unit:null}]});
+    if(path.endsWith('/beers')) return route.fulfill({json:beers});
+    if(path.endsWith('/packaging')) return route.fulfill({json:[]});
+    return route.fulfill({json:{as_of:'2026-12-06',unmapped_variants:[],forecasts:[]}});
+  });
+  await page.goto('/');
+  await page.getByRole('button',{name:'Inventory',exact:true}).click();
+  await expect(page.getByText('Negative balance',{exact:true})).toBeVisible();
+  await expect(page.getByText('Unknown stock',{exact:true})).toBeVisible();
+  await expect(page.getByText('Counted balance',{exact:true})).toHaveCount(2);
+  await expect(page.getByText('1 sixtel · 19.56 L · Physical baseline, not movement')).toBeVisible();
+  await expect(page.getByRole('meter',{name:'Event 2 volume'})).toHaveCount(0);
+  await page.getByLabel('Movement beer').selectOption('2');
+  await expect(page.getByRole('meter',{name:'Event 3 volume'})).toBeVisible();
+  await page.getByLabel('Movement stock type').selectOption('draft');
+  await expect(page.getByText('No matching active inventory events.')).toBeVisible();
+  const coverage=await page.coverage.stopJSCoverage();
+  await mkdir('frontend-coverage',{recursive:true});
+  await writeFile('frontend-coverage/inventory-visuals.json',JSON.stringify(coverage));
+});
