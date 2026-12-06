@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 
 @contextmanager
@@ -171,6 +171,15 @@ def initialize(path):
             db.execute("ALTER TABLE stock_events ADD COLUMN original_quantity TEXT")
             db.execute("ALTER TABLE stock_events ADD COLUMN original_unit TEXT CHECK(original_unit IN ('sixtel','bbl','l','ml','can'))")
             db.execute("PRAGMA user_version = 13")
+
+        if version < 14:
+            db.execute("""CREATE TABLE IF NOT EXISTS pos_month_verification (
+                month TEXT PRIMARY KEY,
+                fingerprint TEXT NOT NULL,
+                verified_at TEXT NOT NULL,
+                note TEXT NOT NULL
+            )""")
+            db.execute("PRAGMA user_version = 14")
 
 
 def ready(path):

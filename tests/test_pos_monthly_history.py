@@ -60,3 +60,56 @@ def test_unified_empty_api(tmp_path):
         assert client.get(url, auth=("admin", "secret")).json() == {
             "rows": [], "last_successful_sync": None, "invalid_receipts": 0,
             "coverage": "unverified"}
+
+
+def test_explicit_verification_zero_and_invalidation(tmp_path):
+    path = tmp_path / "db"
+    auth = ("admin", "secret")
+    headers = {"X-BrewForecast-Request": "1"}
+    url = "/api/history/monthly/verification/2025-01-01"
+    with TestClient(create_app(path, credentials=auth)) as client:
+        assert client.get(url).status_code == 401
+        assert client.get(url, auth=auth).json()["can_verify"] is False
+        with connection(path) as db:
+            db.execute("INSERT INTO sync_state VALUES ('receipts','2025-02-02T00:00:00Z')")
+        row = client.get(url, auth=auth).json()
+        assert row["can_verify"] is True
+        payload = {"fingerprint": row["fingerprint"], "note": "Compared with complete external POS report", "confirmed_complete": True}
+        assert client.put(url, auth=auth, json=payload).status_code == 403
+        assert client.put(url, auth=auth, headers=headers, json={**payload, "confirmed_complete": False}).status_code == 422
+        assert client.put(url, auth=auth, headers=headers, json={**payload, "fingerprint": "0"*64}).status_code == 409
+        result = client.put(url, auth=auth, headers=headers, json=payload).json()
+        assert result["status"] == "complete"
+        assert result["confirmed_zero"] is True
+        assert result["eligible_for_seasonality"] is True
+        assert client.get("/api/history/monthly/unified", auth=auth).json()["rows"][0]["confirmed_zero"]
+        with connection(path) as db:
+            data = {"receipt_date": "2025-01-02T12:00:00Z", "receipt_type": "SALE",
+                    "line_items": [{"variant_id": "unknown", "quantity": 1}]}
+            db.execute("INSERT INTO pos_records VALUES ('receipts','late','2025-02-03',?)", (json.dumps(data),))
+        row = client.get(url, auth=auth).json()
+        assert row["status"] == "unverified"
+        assert not row["can_verify"]
+        assert client.delete(url, auth=auth, headers=headers).json() == {"revoked": True}
+        assert client.get("/api/history/monthly/verification/2025-01-02", auth=auth).status_code == 422
+
+
+def test_receipt_evidence_changes_even_if_totals_match(tmp_path):
+    path = tmp_path / "db"
+    initialize(path)
+    now = datetime(2026, 8, 3, tzinfo=timezone.utc)
+    with connection(path) as db:
+        db.execute("INSERT INTO sync_state VALUES ('receipts','2026-08-03T00:00:00Z')")
+        data = {"receipt_date": "2026-07-02T12:00:00Z", "receipt_type": "SALE",
+                "cancelled_at": "2026-07-02T13:00:00Z", "line_items": []}
+        db.execute("INSERT INTO pos_records VALUES ('receipts','r1','2026-07-02',?)", (json.dumps(data),))
+        original = pos_monthly_observations(db, now=now)["rows"][0]
+        db.execute("INSERT INTO pos_month_verification VALUES (?,?,?,?)",
+                   (original["month"], original["fingerprint"], now.isoformat(), "External report checked"))
+        assert pos_monthly_observations(db, now=now)["rows"][0]["status"] == "complete"
+        data["cancelled_at"] = "2026-07-02T14:00:00Z"
+        db.execute("UPDATE pos_records SET payload=? WHERE record_id='r1'", (json.dumps(data),))
+        changed = pos_monthly_observations(db, now=now)["rows"][0]
+        assert changed["total_ml"] == original["total_ml"] == 0
+        assert changed["fingerprint"] != original["fingerprint"]
+        assert changed["status"] == "unverified"

@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from brewforecast.db import connection
-from brewforecast.pos_monthly_history import pos_monthly_observations, reconcile_months
+from brewforecast.pos_monthly_history import pos_monthly_observations, reconcile_months, sync_covers_month
 from brewforecast.monthly_csv import CsvPreview, parse_monthly_csv
 from brewforecast.packaging import effective_packaging
 from brewforecast.historical_seasonality import historical_profiles
@@ -44,6 +44,25 @@ class MonthlyImport(BaseModel):
         return self
 
 
+class MonthVerification(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+    note: str = Field(min_length=10, max_length=500)
+    confirmed_complete: bool = Field(strict=True)
+
+
+def review_month(db, month):
+    if month.day != 1 or month >= datetime.now(TZ).date().replace(day=1):
+        raise HTTPException(422, "Only completed calendar months can be verified")
+    pos = pos_monthly_observations(db, requested_month=month)
+    row = next(r for r in pos["rows"] if r["month"] == month.isoformat())
+    eligible = (sync_covers_month(pos["last_successful_sync"], month)
+                and not pos["invalid_receipts"] and not row["invalid_lines"]
+                and not row["unmapped_lines"])
+    return {**row, "can_verify": bool(eligible),
+            "last_successful_sync": pos["last_successful_sync"]}
+
+
 def summary(row):
     result = dict(row)
     result["taproom_ml"] = row["taproom_pints"] * row["pint_ml"]
@@ -68,6 +87,33 @@ def monthly_history_router(database):
             imported = [summary(row) for row in db.execute("SELECT * FROM monthly_sales ORDER BY month")]
             pos = pos_monthly_observations(db)
             return {**pos, "rows": reconcile_months(imported, pos["rows"])}
+
+    @router.get("/verification/{month}")
+    def verification_preview(month: date):
+        with connection(database) as db:
+            db.execute("BEGIN")
+            return review_month(db, month)
+
+    @router.put("/verification/{month}")
+    def verify_month(month: date, request: MonthVerification):
+        with connection(database) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = review_month(db, month)
+            if not request.confirmed_complete or not row["can_verify"]:
+                raise HTTPException(422, "Confirm complete external POS history after resolving receipt diagnostics")
+            if row["fingerprint"] != request.fingerprint:
+                raise HTTPException(409, "Monthly observations changed; review again")
+            db.execute("""INSERT INTO pos_month_verification VALUES (?,?,?,?)
+                ON CONFLICT(month) DO UPDATE SET fingerprint=excluded.fingerprint,
+                verified_at=excluded.verified_at,note=excluded.note""",
+                (month.isoformat(), request.fingerprint, datetime.now(timezone.utc).isoformat(), request.note))
+            return review_month(db, month)
+
+    @router.delete("/verification/{month}")
+    def revoke_verification(month: date):
+        with connection(database) as db:
+            db.execute("DELETE FROM pos_month_verification WHERE month=?", (month.isoformat(),))
+        return {"revoked": True}
 
     @router.get("/seasonality")
     def seasonality(as_of: date | None = None):

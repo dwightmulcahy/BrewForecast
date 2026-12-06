@@ -1,6 +1,7 @@
 """Read-only monthly POS observations; activity is not proof of coverage."""
 from collections import defaultdict
-from datetime import datetime, timezone
+from hashlib import sha256
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 from zoneinfo import ZoneInfo
@@ -15,17 +16,17 @@ CHANNELS = {"draft": ("taproom_pints", "pint_ml"),
             "can": ("distribution_cans", "can_ml")}
 
 
-def pos_monthly_observations(db, *, now=None):
+def pos_monthly_observations(db, *, now=None, requested_month=None):
     now = now or datetime.now(timezone.utc)
     today = now.astimezone(TZ).date()
     mappings = {r["variant_id"]: r["channel"] for r in
                 db.execute("SELECT variant_id,channel FROM product_mappings")}
     months = defaultdict(lambda: {"quantities": defaultdict(Decimal),
                                  "first_receipt_day": None, "last_receipt_day": None,
-                                 "unmapped_lines": 0, "invalid_lines": 0})
+                                 "unmapped_lines": 0, "invalid_lines": 0, "receipt_hashes": []})
     invalid_receipts = 0
-    for row in db.execute("SELECT payload FROM pos_records WHERE resource='receipts'"):
-        receipt = json.loads(row[0])
+    for row in db.execute("SELECT record_id,payload FROM pos_records WHERE resource='receipts' ORDER BY record_id"):
+        receipt = json.loads(row["payload"])
         try:
             instant = datetime.fromisoformat(timestamp(receipt.get("receipt_date") or receipt.get("created_at")))
         except LoyverseError:
@@ -37,6 +38,9 @@ def pos_monthly_observations(db, *, now=None):
         day = instant.astimezone(TZ).date()
         month = day.replace(day=1)
         bucket = months[month]
+        evidence = {"id": row["record_id"], "receipt": receipt,
+                    "channels": [mappings.get(line.get("variant_id")) for line in receipt.get("line_items", [])]}
+        bucket["receipt_hashes"].append(sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest())
         iso = day.isoformat()
         bucket["first_receipt_day"] = min(bucket["first_receipt_day"] or iso, iso)
         bucket["last_receipt_day"] = max(bucket["last_receipt_day"] or iso, iso)
@@ -64,6 +68,13 @@ def pos_monthly_observations(db, *, now=None):
                 continue
             bucket["quantities"][channel] += abs(quantity) * (-1 if kind == "REFUND" else 1)
     watermark = db.execute("SELECT watermark FROM sync_state WHERE resource='receipts'").fetchone()
+    verified = {r["month"]: dict(r) for r in db.execute("SELECT * FROM pos_month_verification")}
+    for key in verified:
+        month = date.fromisoformat(key)
+        if month < today.replace(day=1):
+            months[month]
+    if requested_month is not None:
+        months[requested_month]
     rows = []
     for month, bucket in sorted(months.items()):
         sizes = effective_packaging(db, month)
@@ -82,9 +93,35 @@ def pos_monthly_observations(db, *, now=None):
             result[volume_key] = int((bucket["quantities"][channel] * sizes[size_key]).quantize(
                 Decimal("1"), rounding=ROUND_HALF_UP))
         result["total_ml"] = sum(result[k] for k in ("taproom_ml", "distribution_keg_ml", "distribution_can_ml"))
+        # Bind approval to the observed quantities, dates and mapping quality.
+        # A late receipt or mapping correction must not silently preserve approval.
+        result["fingerprint"] = sha256(json.dumps({"summary": result, "receipts": bucket["receipt_hashes"]}, sort_keys=True).encode()).hexdigest()
+        approval = verified.get(result["month"])
+        if (approval and approval["fingerprint"] == result["fingerprint"]
+                and sync_covers_month(watermark[0] if watermark else None, month) and not invalid_receipts and not result["unmapped_lines"]
+                and not result["invalid_lines"] and month < today.replace(day=1)):
+            result["status"] = "complete"
+            result["confirmed_zero"] = all(result[k] == 0 for k in
+                ("taproom_ml", "distribution_keg_ml", "distribution_can_ml"))
+            result["eligible_for_seasonality"] = all(result[k] >= 0 for k in
+                ("taproom_ml", "distribution_keg_ml", "distribution_can_ml"))
+            result["verified_at"] = approval["verified_at"]
+            result["verification_note"] = approval["note"]
         rows.append(result)
     return {"rows": rows, "last_successful_sync": watermark[0] if watermark else None,
             "invalid_receipts": invalid_receipts, "coverage": "unverified"}
+
+
+def sync_covers_month(watermark, month):
+    """A sync past month-end is necessary, never sufficient, for approval."""
+    from calendar import monthrange
+    from datetime import timedelta
+    end = month + timedelta(days=monthrange(month.year, month.month)[1])
+    try:
+        synced = datetime.fromisoformat(timestamp(watermark)).astimezone(TZ)
+    except LoyverseError:
+        return False
+    return synced.date() >= end
 
 
 def reconcile_months(csv_rows, pos_rows):
