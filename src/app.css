@@ -1,6 +1,6 @@
-:root { color-scheme: light dark; --ink: #1d232a; --muted: #5b6672; --line: #d4dae0; --panel: #ffffff; --bg: #f4f6f8; --accent: #2f5d8a; }
+:root { color-scheme: light; --warning: #a43c16; --on-accent: #fff; --ink: #1d232a; --muted: #5b6672; --line: #d4dae0; --panel: #ffffff; --bg: #f4f6f8; --accent: #2f5d8a; }
 @media (prefers-color-scheme: dark) {
-  :root { --ink: #e8ecf0; --muted: #a3adb8; --line: #3a434d; --panel: #1b2128; --bg: #12171c; --accent: #7fb0e0; }
+  :root:not([data-theme]), :root[data-theme="system"] { color-scheme: dark; --warning: #ffb38f; --on-accent: #0b1015; --ink: #e8ecf0; --muted: #a3adb8; --line: #3a434d; --panel: #1b2128; --bg: #12171c; --accent: #7fb0e0; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
@@ -28,13 +28,13 @@ dialog.about h2 { margin: 0 0 12px; font-size: 20px; }
 dialog.about a { color: var(--accent); }
 .about-actions { display: flex; justify-content: end; gap: 8px; }
 .about-actions button { font: inherit; font-size: 14px; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
-.about-actions button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-@media (prefers-color-scheme: dark) { .about-actions button.primary { color: #0b1015; } }
+.about-actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
 
 main { max-width: 1250px; margin: auto; }
 .tabs { display:flex; flex-wrap:wrap; gap:8px; margin: 12px 0; }
 .tabs button, .editor button { font:inherit; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:var(--ink); padding:8px 14px; cursor:pointer; }
-.tabs button[aria-pressed="true"], .editor button.primary { background:var(--accent); color:var(--panel); }
+.tabs button[aria-pressed="true"], .editor button.primary { background:var(--accent); color:var(--on-accent); }
 button:disabled { opacity:.6; cursor:wait; }
 .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr)); gap:16px; }
 .forecast-card,.editor { border:1px solid var(--line); background:var(--panel); border-radius:10px; padding:16px; margin-bottom:12px; }
@@ -42,8 +42,8 @@ button:disabled { opacity:.6; cursor:wait; }
 .forecast-card dl { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
 .forecast-card dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; }
 .forecast-card dt,.forecast-card p { color:var(--muted); }
-.warning,.urgent { color:#a43c16; font-weight:600; }
-@media(prefers-color-scheme:dark) { .warning,.urgent {color:#ffb38f;} }
+.warning,.urgent { color:var(--warning); font-weight:600; }
+
 .notice { min-height:1.5em; }
 .fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr)); gap:12px; margin-bottom:14px; }
 .fields label { display:flex; flex-direction:column; gap:4px; }
@@ -55,3 +55,14 @@ th,td { padding:10px; text-align:left; border-bottom:1px solid var(--line); whit
 th { color:var(--muted); font-size:.9rem; }
 summary { cursor:pointer; font-weight:600; }
 details .editor { margin:12px 0 0; }
+
+:root[data-theme="dark"] { color-scheme: dark; --warning:#ffb38f; --on-accent:#0b1015; --ink:#e8ecf0; --muted:#a3adb8; --line:#3a434d; --panel:#1b2128; --bg:#12171c; --accent:#7fb0e0; }
+.topbar { flex-wrap:wrap; border-top:4px solid var(--accent); }
+.theme-picker { margin-inline-start:auto; display:flex; gap:8px; align-items:center; font-size:.875rem; }
+.theme-picker select { font:inherit; color:var(--ink); background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:7px; }
+:focus-visible { outline:3px solid var(--accent); outline-offset:3px; }
+.tabs button { min-height:44px; }
+.forecast-card { border-top:3px solid var(--accent); }
+.forecast-card,.editor,.workspace { min-width:0; overflow-wrap:anywhere; }
+.editor button { margin:4px; }
+@media(max-width:600px) { main { padding:12px; } .topbar { padding:10px 12px; } .theme-picker { margin-inline-start:0; } .tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); } .tabs button { padding:8px; } .forecast-card,.editor { padding:12px; } .fields { grid-template-columns:minmax(0,1fr); } .table-wrap { max-width:100%; } }
