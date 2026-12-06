@@ -23,6 +23,7 @@ from brewforecast.monthly_history import monthly_history_router
 from brewforecast.packaging import packaging_router
 from brewforecast.worker_status import read_status
 from brewforecast.log_api import logs_router
+from brewforecast.manual_sync import enqueue, read_request, THROTTLE_SECONDS
 
 
 def create_app(database=None, *, public=None, credentials=None):
@@ -118,6 +119,21 @@ def create_app(database=None, *, public=None, credentials=None):
     @app.get("/api/worker/status")
     def worker_status():
         return read_status(database)
+
+    @app.get("/api/pos/manual-sync")
+    def manual_sync_status():
+        return {**read_request(database), "throttle_seconds": THROTTLE_SECONDS}
+
+    @app.post("/api/pos/manual-sync", status_code=202)
+    def request_manual_sync(request: Request):
+        if not request.app.state.credentials:
+            raise HTTPException(403, "Authentication must be configured for manual synchronization")
+        worker = read_status(database)
+        if "POS sync" not in worker.get("jobs", {}) or worker.get("state") != "running":
+            raise HTTPException(503, "POS worker is not available")
+        row, outcome = enqueue(database)
+        return JSONResponse({**row, "outcome": outcome, "throttle_seconds": THROTTLE_SECONDS},
+                            status_code=429 if outcome == "throttled" else 202)
 
     @app.get("/api/about")
     def about():
