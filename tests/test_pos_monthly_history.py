@@ -1,0 +1,62 @@
+from datetime import datetime, timezone
+import json
+
+from fastapi.testclient import TestClient
+
+from brewforecast.api import create_app
+from brewforecast.db import connection, initialize
+from brewforecast.pos_monthly_history import pos_monthly_observations, reconcile_months
+
+
+def test_pos_monthly_net_and_reconciliation(tmp_path):
+    path = tmp_path / "db"
+    initialize(path)
+    now = datetime(2026, 8, 3, tzinfo=timezone.utc)
+    with connection(path) as db:
+        db.execute("INSERT INTO beers(name,keg_ml,loss_bps,lead_days,safety_days) VALUES ('Test',19558,400,21,7)")
+        for variant, channel, size in (("d", "draft", 473), ("c", "can", 355), ("k", "distribution", 19558)):
+            db.execute("INSERT INTO product_mappings(variant_id,beer_id,channel,serving_ml) VALUES (?,1,?,?)",
+                       (variant, channel, size))
+        db.execute("INSERT INTO product_mappings(variant_id,channel,serving_ml) VALUES ('ignored','ignored',0)")
+        def receipt(identity, day, kind, lines, **extra):
+            data = {"receipt_date": day, "receipt_type": kind,
+                    "line_items": [{"variant_id": v, "quantity": q} for v, q in lines], **extra}
+            db.execute("INSERT INTO pos_records VALUES ('receipts',?,?,?)",
+                       (identity, "2026-08-03T00:00:00Z", json.dumps(data)))
+        receipt("1", "2026-08-01T05:59:00Z", "SALE", [("c", 2), ("d", 1), ("k", 1)])
+        receipt("2", "2026-08-01T06:00:00Z", "SALE", [("c", 4), ("ignored", 1), ("unknown", 1), ("d", "bad"), ("d", -1)])
+        receipt("3", "2026-08-02T12:00:00Z", "REFUND", [("c", -1)])
+        receipt("4", "2026-08-02T12:00:00Z", "SALE", [("c", 99)], cancelled_at="yes")
+        receipt("5", "invalid", "SALE", [])
+        receipt("6", "2026-08-04T12:00:00Z", "SALE", [])
+        receipt("7", "2026-08-02T12:00:00Z", "OTHER", [])
+        db.execute("INSERT INTO sync_state VALUES ('receipts','2026-08-03T00:00:00Z')")
+        result = pos_monthly_observations(db, now=now)
+        july, august = result["rows"]
+        assert july["month"] == "2026-07-01"
+        assert july["distribution_can_ml"] == 946
+        assert july["total_ml"] == 20977
+        assert july["status"] == "unverified"
+        assert august["distribution_cans"] == 3
+        assert august["distribution_can_ml"] == 1065
+        assert august["status"] == "partial"
+        assert august["unmapped_lines"] == 1
+        assert august["invalid_lines"] == 2
+        assert result["invalid_receipts"] == 3
+        assert result["last_successful_sync"] == "2026-08-03T00:00:00Z"
+        assert not august["eligible_for_seasonality"]
+        merged = reconcile_months([{"month": july["month"], "total_ml": 123}], result["rows"])
+        assert merged[0]["total_ml"] == 123
+        assert merged[0]["source"] == "csv"
+        assert merged[0]["pos_observation"] == july
+        assert merged[1] == august
+        assert db.execute("SELECT COUNT(*) FROM stock_events").fetchone()[0] == 0
+
+
+def test_unified_empty_api(tmp_path):
+    with TestClient(create_app(tmp_path / "db", credentials=("admin", "secret"))) as client:
+        url = "/api/history/monthly/unified"
+        assert client.get(url).status_code == 401
+        assert client.get(url, auth=("admin", "secret")).json() == {
+            "rows": [], "last_successful_sync": None, "invalid_receipts": 0,
+            "coverage": "unverified"}
