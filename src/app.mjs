@@ -503,6 +503,23 @@ async function historicalDashboard() {
     const group = rows.filter(r=>r.month.startsWith(year+'-'));
     return [year,group.length,group.filter(complete).length,...channels.map(c=>liters(group.reduce((sum,r)=>sum+r[c[2]],0))),liters(group.reduce((sum,r)=>sum+r.total_ml,0))];
   })));
+  // Compare only contiguous complete January-through-cutoff periods, never partial months.
+  const ytd = years.map(year=>{
+    const previousYear = String(Number(year)-1);
+    let months=0, currentTotal=0, previousTotal=0;
+    for (let m=1;m<=12;m++) {
+      const suffix='-'+String(m).padStart(2,'0')+'-01';
+      const a=byMonth.get(year+suffix), b=byMonth.get(previousYear+suffix);
+      if (!a || !b || !complete(a) || !complete(b)) break;
+      months++; currentTotal+=a.total_ml; previousTotal+=b.total_ml;
+    }
+    return [year,months?'Jan–'+String(months).padStart(2,'0'):'No comparable period',
+      months?liters(currentTotal):'—',months?liters(previousTotal):'—',
+      months && previousTotal>0?((currentTotal/previousTotal-1)*100).toFixed(1)+'%':'Unavailable'];
+  });
+  nodes.push(text('h3','Comparable year-to-date sales'),
+    text('p','Only consecutive complete months from January in both years are compared. Missing or partial months end the comparison.'),
+    table(['Year','Matched period','Current volume','Prior volume','YTD change'],ytd));
   const previous = row=>byMonth.get(String(Number(row.month.slice(0,4))-1)+row.month.slice(4));
   const yoy = row=> {
     const prior=previous(row);

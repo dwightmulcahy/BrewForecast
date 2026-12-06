@@ -50,7 +50,11 @@ test('historical dashboard displays actual imported volumes and comparable month
   await expect(page.getByText('Import historical sales to see trends.')).toBeVisible();
   empty=false;
   await page.getByRole('button',{name:'Refresh',exact:true}).click();
-  await expect(page.getByText('50.0%',{exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Comparable year-to-date sales'})).toBeVisible();
+  const ytd = page.locator('table').filter({has:page.getByRole('columnheader',{name:'YTD change'})});
+  await expect(ytd.getByRole('row').filter({has:page.getByRole('cell',{name:'2025',exact:true})})).toContainText('50.0%');
+  await expect(ytd.getByRole('row').filter({has:page.getByRole('cell',{name:'2026',exact:true})})).toContainText('No comparable period');
+  await expect(page.getByText('50.0%',{exact:true})).toHaveCount(2);
   await expect(page.getByText('Not comparable',{exact:true})).toHaveCount(3);
   await expect(page.getByText('1.00×',{exact:true})).toHaveCount(12);
   await expect(page.getByText('Unavailable: insufficient history',{exact:true})).toHaveCount(2);
@@ -67,6 +71,7 @@ test('historical dashboard displays actual imported volumes and comparable month
   await expect(page.getByText('Invalid POS receipts: 1')).toBeVisible();
   await expect(page.getByRole('heading',{name:'POS receipt diagnostics'})).toBeVisible();
   await expect(page.getByText('Not comparable',{exact:true})).toHaveCount(4);
+  await expect(ytd.getByRole('row').filter({has:page.getByRole('cell',{name:'2026',exact:true})})).toContainText('No comparable period');
   await page.getByRole('button',{name:'Review POS month'}).click();
   await expect(page.getByText('Choose a completed month.')).toBeVisible();
   await page.getByLabel('POS month to review').fill('2025-03');
