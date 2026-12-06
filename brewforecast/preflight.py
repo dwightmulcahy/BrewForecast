@@ -14,6 +14,7 @@ from brewforecast.backup import verify
 from brewforecast.db import SCHEMA_VERSION
 from brewforecast.loyverse import LoyverseClient
 from brewforecast.worker import interval
+from brewforecast.runtime_identity import validate_runtime
 
 
 def check_configuration(env):
@@ -110,6 +111,8 @@ def preflight(env=None, *, network=False):
             checks[name] = {"status": "passed"}
 
     run("configuration", lambda: check_configuration(env))
+    if "BREWFORECAST_RUNTIME_IDENTITY" in env:
+        run("runtime_identity", lambda: validate_runtime(database, env))
     run("database", lambda: check_database(database))
     run("database_directory", lambda: check_directory(database.parent))
     backup_enabled = env.get("BREWFORECAST_BACKUP_ENABLED", "1") == "1"
