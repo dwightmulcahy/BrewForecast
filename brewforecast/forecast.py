@@ -18,6 +18,7 @@ from brewforecast.loyverse import LoyverseError
 from brewforecast.sync import timestamp
 from brewforecast.seasonal import seasonal_candidate, project_monthly, combined_candidate, project_combined, project_calendar
 from brewforecast.hybrid import hybrid_candidate
+from brewforecast.pos_monthly_history import eligible_monthly_rows
 
 WINDOWS = (7, 30, 90)
 MIN_DAYS = 14
@@ -270,7 +271,7 @@ def forecasts(db, *, now=None, tz=None):
     snapshot = inventory_snapshot(db)
     history = receipt_history(db, now=now, tz=tz)
     sales, first = daily_sales(db, tz, today)
-    monthly_rows = [dict(r) for r in db.execute('SELECT * FROM monthly_sales ORDER BY month')]
+    monthly_rows = eligible_monthly_rows(db, now=now)
     beers = {r["id"]: dict(r) for r in db.execute("SELECT * FROM beers WHERE active=1")}
     result = []
     watermark = snapshot["receipt_watermark"]

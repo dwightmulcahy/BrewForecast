@@ -4,6 +4,8 @@ from collections import defaultdict
 from datetime import date
 from statistics import mean, median
 
+from brewforecast.pos_monthly_history import eligible_monthly_rows
+
 CHANNELS = {
     "taproom": ("taproom_pints", "pint_ml"),
     "distribution_keg": ("distribution_kegs", "keg_ml"),
@@ -46,5 +48,5 @@ def seasonal_factors(rows, as_of, channel):
 
 
 def historical_profiles(db, as_of):
-    rows = [dict(row) for row in db.execute("SELECT * FROM monthly_sales ORDER BY month")]
+    rows = eligible_monthly_rows(db)
     return {channel: seasonal_factors(rows, as_of, channel) for channel in CHANNELS}

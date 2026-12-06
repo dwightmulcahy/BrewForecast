@@ -135,3 +135,14 @@ def reconcile_months(csv_rows, pos_rows):
         else:
             by_month[month] = row
     return [by_month[m] for m in sorted(by_month)]
+
+
+def eligible_monthly_rows(db, *, now=None):
+    """CSV takes precedence; only explicitly verified nonnegative POS months qualify."""
+    imported = [dict(row) for row in db.execute("SELECT * FROM monthly_sales ORDER BY month")]
+    # Avoid scanning the receipt history when no POS months have been approved.
+    if not db.execute("SELECT 1 FROM pos_month_verification LIMIT 1").fetchone():
+        return imported
+    observations = pos_monthly_observations(db, now=now)["rows"]
+    return [row for row in reconcile_months(imported, observations)
+            if row["eligible_for_seasonality"]]
