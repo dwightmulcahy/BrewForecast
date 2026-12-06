@@ -123,7 +123,9 @@ const beerEditor = b => {
     const demand = cans && f.can_inventory_mode.value === 'on_demand';
     const keg = f.draft_enabled.checked || demand;
     const show = (name, visible) => {
-      f[name].closest('label').hidden = !visible;
+      const label = f[name].closest('label');
+      label.hidden = !visible;
+      label.style.display = visible ? '' : 'none';
       f[name].disabled = !visible;
     };
     for (const key of ['keg_ml','loss']) show(key,keg);
