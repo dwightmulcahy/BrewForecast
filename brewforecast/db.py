@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 
 @contextmanager
@@ -188,6 +188,16 @@ def initialize(path):
             db.execute("ALTER TABLE beers ADD COLUMN can_ml INTEGER NOT NULL DEFAULT 355 CHECK(can_ml BETWEEN 1 AND 10000)")
             db.execute("ALTER TABLE beers ADD COLUMN can_loss_bps INTEGER NOT NULL DEFAULT 0 CHECK(can_loss_bps BETWEEN 0 AND 9999)")
             db.execute("PRAGMA user_version = 15")
+
+        if version < 16:
+            db.execute("""CREATE TABLE IF NOT EXISTS manual_sync (
+                id INTEGER PRIMARY KEY CHECK(id=1),
+                state TEXT NOT NULL CHECK(state IN ('queued','running','succeeded','failed','interrupted')),
+                requested_at TEXT NOT NULL,
+                started_at TEXT,
+                finished_at TEXT
+            )""")
+            db.execute("PRAGMA user_version = 16")
 
 
 def ready(path):
