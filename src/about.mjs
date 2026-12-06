@@ -12,10 +12,7 @@ export function readBuildInfo(doc = document) {
 
 export const buildLabel = (b) => (b.version === 'dev' ? `dev${b.commit ? ' ' + b.commit : ''}` : `v${b.version}`);
 
-const fmt = (iso) => {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-};
+import { formatTimestamp as fmt } from './timestamps.mjs';
 
 const el = (tag, props = {}, ...children) => {
   const n = Object.assign(document.createElement(tag), props);
