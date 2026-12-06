@@ -443,14 +443,54 @@ async function historicalImport() {
   return [text('h2','Historical sales import'),text('p','Preview monthly aggregate sales before importing. Financial columns are ignored. Imports do not change physical inventory.'),editor];
 }
 
+function historyVerification() {
+  const month = field('POS month to review','month','month');
+  const review = el('div',{className:'editor'});
+  const button = el('button',{type:'button',textContent:'Review POS month',onclick:async()=>{
+    review.replaceChildren();
+    const selected = month.querySelector('input').value;
+    if (!selected) { review.append(text('p','Choose a completed month.')); return; }
+    button.disabled = true;
+    try {
+      const path = 'history/monthly/verification/'+selected+'-01';
+      const row = await api(path);
+      review.append(text('p',selected+' · '+row.status+' · '+liters(row.total_ml)),
+        text('p','Draft: '+liters(row.taproom_ml)+' · Kegs: '+liters(row.distribution_keg_ml)+' · Cans: '+liters(row.distribution_can_ml)),
+        text('p','Observed dates: '+(row.first_receipt_day||'None')+' to '+(row.last_receipt_day||'None')),
+        text('p','Unmapped lines: '+row.unmapped_lines+' · Invalid lines: '+row.invalid_lines));
+      if (row.status==='complete') {
+        review.append(text('p',row.confirmed_zero?'Confirmed zero net sales.':'Verified complete month.'),
+          text('p',row.verification_note),
+          form('Revoke POS verification',[field('Confirm revocation','confirm','checkbox',false)],'Revoke verification',f=>{
+            if (!f.confirm.checked) throw new Error('Confirm revocation first.');
+            return api(path,'DELETE',{});
+          }));
+      } else if (row.can_verify) {
+        review.append(form('Approve POS month',[
+          field('External report evidence (at least 10 characters)','note','text'),
+          field('I checked the complete external POS report and confirm these totals','confirmed','checkbox',false)
+        ],'Verify month',f=>{
+          if (!f.confirmed.checked) throw new Error('Confirm external report comparison first.');
+          if (f.note.value.trim().length<10) throw new Error('Provide at least 10 characters of evidence.');
+          return api(path,'PUT',{fingerprint:row.fingerprint,note:f.note.value.trim(),confirmed_complete:true});
+        }));
+      } else review.append(text('p','Cannot verify: complete the sync and resolve receipt diagnostics.'));
+    } catch (error) { review.append(text('p',error.message)); }
+    finally { button.disabled=false; }
+  }});
+  return el('section',{className:'editor'},text('h3','Verify historical POS coverage'),
+    text('p','Compare a completed month with the external POS report before approving it, including months with no sales.'),month,button,review);
+}
+
 async function historicalDashboard() {
   const [history, seasonal, backtest] = await Promise.all([api('history/monthly/unified'),api('history/monthly/seasonality'),api('history/monthly/backtest')]);
   const rows = history.rows;
   const channels = [['taproom','Taproom draft','taproom_ml'],['distribution_keg','Distribution kegs','distribution_keg_ml'],['distribution_can','Distribution cans','distribution_can_ml']];
   const nodes = [text('h2','Historical sales dashboard'),text('p','Monthly aggregate sold volumes, not inventory or beer-specific demand. Missing months are not zero sales.')];
+  nodes.push(historyVerification());
   if (!rows.length) return [...nodes,text('p','Import historical sales to see trends.')];
   nodes.push(text('p','Last successful POS sync: '+(history.last_successful_sync || 'Not available')),
-    text('p','POS coverage is unverified. Receipt activity does not establish complete history. Imported totals take precedence for overlapping months.'));
+    text('p','POS coverage requires explicit verification. Receipt activity does not establish complete history. Imported totals take precedence for overlapping months.'));
   if (history.invalid_receipts) nodes.push(text('p','Invalid POS receipts: '+history.invalid_receipts));
   const byMonth = new Map(rows.map(r=>[r.month,r]));
   const complete = r=>r.status==='complete';
@@ -468,7 +508,7 @@ async function historicalDashboard() {
     const prior=previous(row);
     return !prior || !complete(row) || !complete(prior) || prior.total_ml<=0 ? 'Not comparable' : ((row.total_ml/prior.total_ml-1)*100).toFixed(1)+'%';
   };
-  nodes.push(text('h3','Monthly sales and year-over-year comparison'),table(['Month','Source','Status','Observed dates',...channels.map(c=>c[1]),'Total','YoY total'],rows.map(r=>[r.month.slice(0,7),source(r),r.status,coverage(r),...channels.map(c=>liters(r[c[2]])),liters(r.total_ml),yoy(r)])));
+  nodes.push(text('h3','Monthly sales and year-over-year comparison'),table(['Month','Source','Status','Observed dates',...channels.map(c=>c[1]),'Total','YoY total'],rows.map(r=>[r.month.slice(0,7),source(r),r.confirmed_zero?'confirmed zero':r.status,coverage(r),...channels.map(c=>liters(r[c[2]])),liters(r.total_ml),yoy(r)])));
   const diagnosticRows = rows.map(r=>r.pos_observation || (r.source==='pos'?r:null)).filter(Boolean);
   if (diagnosticRows.length) nodes.push(text('h3','POS receipt diagnostics'),table(['Month','Observed net POS volume','Unmapped lines','Invalid lines'],diagnosticRows.map(r=>[r.month.slice(0,7),liters(r.total_ml),r.unmapped_lines,r.invalid_lines])));
   const minimum = Math.min(0,...rows.map(r=>r.total_ml));
