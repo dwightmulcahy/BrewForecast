@@ -1,5 +1,7 @@
 """Brewery-wide historical sales; never writes POS or physical inventory."""
 import csv
+from decimal import Decimal
+from typing import Literal
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -44,11 +46,42 @@ class MonthlyImport(BaseModel):
         return self
 
 
+class ExternalPOSReport(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    month: date
+    timezone: Literal["America/Costa_Rica"]
+    scope: Literal["all_stores_all_mapped_beer_channels"]
+    basis: Literal["net_sales_excluding_cancelled"]
+    reference: str = Field(min_length=10, max_length=500, pattern=r"\S")
+    taproom_pints: Decimal = Field(ge=-10000000, le=10000000)
+    distribution_kegs: Decimal = Field(ge=-10000000, le=10000000)
+    distribution_cans: Decimal = Field(ge=-10000000, le=10000000)
+
+
+def compare_external_report(row, report, month):
+    if report.month != month:
+        raise HTTPException(422, "External report month does not match requested month")
+    channels = []
+    for key in ("taproom_pints", "distribution_kegs", "distribution_cans"):
+        observed = Decimal(str(row[key]))
+        supplied = getattr(report, key)
+        channels.append({"channel": key, "observed": str(observed),
+                         "reported": str(supplied), "difference": str(observed - supplied),
+                         "matches": observed == supplied})
+    return {"month": month.isoformat(), "scope": report.scope, "timezone": report.timezone,
+            "basis": report.basis, "reference": report.reference, "channels": channels,
+            "matches": all(c["matches"] for c in channels),
+            "can_verify": row["can_verify"] and all(c["matches"] for c in channels),
+            "fingerprint": row["fingerprint"],
+            "warning": "Matching aggregates do not prove receipt-level completeness. Operator review is required."}
+
+
 class MonthVerification(BaseModel):
     model_config = ConfigDict(extra="forbid")
     fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
     note: str = Field(min_length=10, max_length=500)
     confirmed_complete: bool = Field(strict=True)
+    external_report: ExternalPOSReport | None = None
 
 
 def review_month(db, month):
@@ -94,6 +127,12 @@ def monthly_history_router(database):
             db.execute("BEGIN")
             return review_month(db, month)
 
+    @router.post("/verification/{month}/compare")
+    def compare_report(month: date, report: ExternalPOSReport):
+        with connection(database) as db:
+            db.execute("BEGIN")
+            return compare_external_report(review_month(db, month), report, month)
+
     @router.put("/verification/{month}")
     def verify_month(month: date, request: MonthVerification):
         with connection(database) as db:
@@ -103,10 +142,17 @@ def monthly_history_router(database):
                 raise HTTPException(422, "Confirm complete external POS history after resolving receipt diagnostics")
             if row["fingerprint"] != request.fingerprint:
                 raise HTTPException(409, "Monthly observations changed; review again")
+            note = request.note
+            if request.external_report is not None:
+                comparison = compare_external_report(row, request.external_report, month)
+                if not comparison["can_verify"]:
+                    raise HTTPException(422, "External report totals do not match POS observations")
+                # Keep the original four-column schema and preserve evidence in the note.
+                note += "\\nExternal report: " + request.external_report.model_dump_json()
             db.execute("""INSERT INTO pos_month_verification VALUES (?,?,?,?)
                 ON CONFLICT(month) DO UPDATE SET fingerprint=excluded.fingerprint,
                 verified_at=excluded.verified_at,note=excluded.note""",
-                (month.isoformat(), request.fingerprint, datetime.now(timezone.utc).isoformat(), request.note))
+                (month.isoformat(), request.fingerprint, datetime.now(timezone.utc).isoformat(), note))
             return review_month(db, month)
 
     @router.delete("/verification/{month}")
