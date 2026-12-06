@@ -1,5 +1,4 @@
 import json
-from datetime import datetime, timezone
 
 from fastapi.testclient import TestClient
 
