@@ -88,7 +88,7 @@ def catalog_router(database):
                 db.execute("BEGIN IMMEDIATE")
                 old = db.execute("SELECT * FROM beers WHERE id=?", (beer_id,)).fetchone()
                 if old and any(old[key] != getattr(beer, key) for key in
-                               ("draft_enabled", "can_enabled", "can_inventory_mode")):
+                               ("supply_type", "draft_enabled", "can_enabled", "can_inventory_mode")):
                     if db.execute("SELECT 1 FROM stock_events WHERE beer_id=? LIMIT 1", (beer_id,)).fetchone() or db.execute(
                         "SELECT 1 FROM product_mappings WHERE beer_id=? LIMIT 1", (beer_id,)
                     ).fetchone() or db.execute("SELECT 1 FROM batches WHERE beer_id=? LIMIT 1", (beer_id,)).fetchone():
