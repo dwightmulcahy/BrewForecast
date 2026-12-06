@@ -208,16 +208,111 @@ async function overview() {
     text('p',forecast.unmapped_variants.length+' unmapped POS variants · '+forecast.invalid_receipt_count+' invalid receipts')];
 }
 
+function forecastGraph(series, unit, horizon) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('viewBox','0 0 680 240');
+  svg.setAttribute('role','img');
+  svg.setAttribute('aria-label','Projected physical stock, demand and reorder levels');
+  svg.style.width='100%';
+  const node=(tag,attrs={},label='')=>{
+    const n=document.createElementNS(svg.namespaceURI,tag);
+    for(const [key,value] of Object.entries(attrs)) n.setAttribute(key,String(value));
+    if(label) n.textContent=label;
+    return n;
+  };
+  const valid=series.flatMap(s=>s.points.map(p=>p.value)).filter(Number.isFinite);
+  const max=Math.max(1,...valid), min=Math.min(0,...valid);
+  const x=i=>58+i*602/Math.max(1,horizon-1);
+  const firstDate=series.flatMap(s=>s.points).map(p=>p.date).sort()[0];
+  const offset=(p,j)=>firstDate&&p.date?Math.round((Date.parse(p.date)-Date.parse(firstDate))/86400000):j;
+  const y=v=>16+(max-v)*184/(max-min);
+  for(let i=0;i<=4;i++){
+    const v=min+(max-min)*i/4;
+    svg.append(node('line',{x1:58,x2:660,y1:y(v),y2:y(v),stroke:'currentColor','stroke-opacity':.18}),
+      node('text',{x:54,y:y(v)+4,'text-anchor':'end','font-size':11,fill:'currentColor'},v.toFixed(1)));
+  }
+  const colors=['#2563eb','#d97706','#059669','#9333ea','#dc2626','#0891b2'];
+  const legend=el('div',{className:'fields'});
+  series.forEach((s,i)=>{
+    const color=colors[i%colors.length];
+    const key=text('span',(i+1)+'. '+s.label+(s.dashed?' (dashed)':''));
+    key.style.borderLeft='4px solid '+color;key.style.paddingLeft='0.5rem';legend.append(key);
+    let segment=[];
+    const flush=()=>{
+      if(segment.length)svg.append(node('polyline',{points:segment.join(' '),fill:'none',stroke:color,
+        'stroke-width':2.5,'stroke-dasharray':s.dashed?'5 4':'none'}));
+      segment=[];
+    };
+    s.points.forEach((p,j)=>{
+      if(!Number.isFinite(p.value)){flush();return;}
+      const day=offset(p,j);
+      segment.push(x(day)+','+y(p.value));
+      const dot=node('circle',{cx:x(day),cy:y(p.value),r:3,fill:color});
+      dot.append(node('title',{},s.label+' · '+p.date+' · '+p.value.toFixed(2)+' '+unit));
+      svg.append(dot);
+    });
+    flush();
+  });
+  svg.append(node('text',{x:58,y:222,fill:'currentColor','font-size':11},'Day 1'),
+    node('text',{x:660,y:222,fill:'currentColor','text-anchor':'end','font-size':11},'Day '+horizon));
+  return el('div',{},svg,legend,el('details',{},text('summary','Chart data table'),
+    ...series.map(s=>el('section',{},text('h5',s.label),table(['Date',unit],s.points.map(p=>[p.date,Number.isFinite(p.value)?p.value.toFixed(2):'Unavailable']))))));
+}
+
 function depletionChart(f) {
   const baseline=f.depletion_trajectory??[], conditional=f.conditional_trajectory??[];
   if(!baseline.length) return text('p','Stock trajectory unavailable: count or demand history missing.');
-  const max=Math.max(1,...[...baseline,...conditional].map(p=>Math.max(p.opening_ml+p.arrival_ml,p.closing_ml)));
-  const graph=(label,points)=>el('details',{className:'editor'},text('summary',label),
-    ...points.map(p=>el('div',{},text('span',p.date+' · '+liters(p.closing_ml)+(p.stockout?' · First stockout':'')),
-      el('meter',{min:0,max,value:p.closing_ml,ariaLabel:label+' '+p.date}),
-      ...(p.arrival_ml?[text('p','Conditional arrival: '+liters(p.arrival_ml))]:[]))));
-  return el('section',{},text('h4','Daily stock projection'),text('p','Up to 90 days; closing balances stop at first depletion. Scheduled supply is conditional, not inventory.'),
-    graph('Without scheduled supply',baseline),graph('With scheduled supply',conditional));
+  const horizon=field('Projection horizon','horizon','select',90,[[30,'30 days'],[60,'60 days'],[90,'90 days'],[180,'180 days']]);
+  const units=field('Projection units','units','select','l', [['l','Liters'],...(f.stock_type==='draft'&&f.keg_ml?[['keg','Sixtel equivalents']]:f.can_ml?[['can','Can equivalents']]:[])]);
+  const output=el('div',{});
+  const draw=()=>{
+    const days=Number(horizon.querySelector('select').value), unit=units.querySelector('select').value;
+    const factor=unit==='keg'?f.keg_ml:unit==='can'?f.can_ml:1000;
+    const points=p=>p.slice(0,days).map(d=>({date:d.date,value:d.closing_ml/factor}));
+    const series=[{label:'Without scheduled supply',points:points(baseline)},
+      {label:'With scheduled supply',points:points(conditional),dashed:true}];
+    if(f.reorder_ml!=null)series.push({label:'Reorder threshold',dashed:true,
+      points:baseline.slice(0,days).map(d=>({date:d.date,value:f.reorder_ml/factor}))});
+    output.replaceChildren(forecastGraph(series,unit==='l'?'L':unit,days),
+      text('p','First stockout: '+(f.stockout_date??'Unavailable')+' · '+(f.supply_type==='purchased'?'Order by: ':'Brew by: ')+(f.brew_date??'Unavailable')),
+      ...conditional.slice(0,days).filter(p=>p.arrival_ml>0).map(p=>text('p','Conditional arrival: '+p.date+' · '+liters(p.arrival_ml))));
+  };
+  horizon.addEventListener('change',draw);units.addEventListener('change',draw);draw();
+  const history=f.historical_demand??[];
+  return el('section',{},text('h4','Daily stock projection'),text('p','Closing balances stop at first depletion. Scheduled supply is conditional, not inventory.'),
+    horizon,units,output,...(history.length?[el('details',{},text('summary','Observed historical demand'),
+      forecastGraph([{label:'Observed demand',points:history.map(p=>({date:p.date,value:p.volume_ml/1000}))}],'L',Math.max(history.length,Math.round((Date.parse(history.at(-1).date)-Date.parse(history[0].date))/86400000)+1)))]:[]));
+}
+
+function breweryForecast(rows) {
+  const selected=rows.map(r=>({row:r,checkbox:el('input',{type:'checkbox',checked:true})}));
+  const horizon=field('Brewery projection horizon','horizon','select',90,[[30,'30 days'],[60,'60 days'],[90,'90 days'],[180,'180 days']]);
+  const output=el('div',{});
+  const draw=()=>{
+    const days=Number(horizon.querySelector('select').value);
+    const active=selected.filter(s=>s.checkbox.checked).map(s=>s.row);
+    const known=active.filter(r=>r.stock_ml!=null);
+    const modeled=active.filter(r=>!r.provisional&&r.depletion_trajectory?.length);
+    const series=modeled.map(r=>({label:r.name+' · '+r.stock_type,
+      points:r.depletion_trajectory.slice(0,days).map(p=>({date:p.date,value:p.closing_ml/1000}))}));
+    const aggregate=[];
+    for(let i=0;i<days&&active.length;i++){
+      const points=active.map(r=>r.depletion_trajectory?.[i]);
+      if(modeled.length!==active.length||points.some(p=>!p)||points.some(p=>p.date!==points[0].date))break;
+      aggregate.push({date:points[0].date,value:points.reduce((sum,p)=>sum+p.closing_ml/1000,0)});
+    }
+    if(aggregate.length)series.push({label:'Combined selected pools',points:aggregate,dashed:true});
+    output.replaceChildren(text('p',known.length+' of '+active.length+' physical pools counted · '+modeled.length+' comparable non-provisional projections'),
+      text('p','Counted physical volume: '+(known.length?liters(known.reduce((sum,r)=>sum+r.stock_ml,0)):'Unavailable')),
+      text('p',modeled.length===active.length&&aggregate.length?'Aggregate stops when any selected projection ends.':'Incomplete aggregate coverage: unknown, stale or insufficient projections are not zero.'),
+      ...(series.length?[forecastGraph(series,'L',days)]:[text('p','No comparable projections available.')]),
+      table(['Beer / pool','Stockout priority','Supply deadline','Data quality'],[...active].sort((a,b)=>(a.stockout_date??'9999').localeCompare(b.stockout_date??'9999')).map(r=>[
+        r.name+' · '+r.stock_type,r.stockout_date??'Unavailable',r.brew_date??'Unavailable',r.provisional?'Provisional':r.stock_ml==null?'Not counted':!r.forecast?'Insufficient history':'Modeled'])));
+  };
+  for(const s of selected)s.checkbox.addEventListener('change',draw);
+  horizon.addEventListener('change',draw);draw();
+  return el('section',{className:'editor'},text('h3','Brewery-wide forecast'),horizon,
+    el('div',{className:'fields'},...selected.map(s=>el('label',{},s.checkbox,text('span',s.row.name+' · '+s.row.stock_type)))),output);
 }
 
 async function forecasts() {
@@ -243,7 +338,7 @@ async function forecasts() {
     ...(f.with_scheduled_supply?.stockout_date ? [text('p','Conditional stockout with scheduled supply: '+f.with_scheduled_supply.stockout_date),text('p',(f.supply_type==='purchased'?'Conditional order date: ':'Conditional brew date: ')+f.with_scheduled_supply.brew_date)] : []),
     ...(f.scheduled_receipts??[]).map(r=>text('p','Planned receipt: '+r.ready_date+' · '+liters(r.volume_ml))),depletionChart(f)));
   return [text('h2','Demand forecasts'), text('p','As of ' + data.as_of), settings, text('p','Excluding distribution changes projected demand only; recorded sales and physical stock deductions remain unchanged. Separate channel estimates remain visible.'), ...warnings.map(w => el('p',{className:'warning',textContent:w})),
-    cards.length ? el('div',{className:'cards'},...cards) : text('p','Add beers and import sales to begin forecasting.')];
+    ...(cards.length?[breweryForecast(data.forecasts)]:[]), cards.length ? el('div',{className:'cards'},...cards) : text('p','Add beers and import sales to begin forecasting.')];
 }
 
 function inventoryVisuals(stocks,events,beers,forecasts) {

@@ -262,7 +262,7 @@ def channel_forecast(db, beer, channel, volumes, first, today, tz, monthly_rows,
             "observed_volume_ml": sum(values)}
 
 
-def depletion_trajectory(stock, model, today, receipts=(), *, horizon=90):
+def depletion_trajectory(stock, model, today, receipts=(), *, horizon=180):
     """Bounded end-of-day physical balance; never resume after first stockout.
 
     Use the selected model's calendar profile. An existing zero/negative count
@@ -364,7 +364,7 @@ def forecasts(db, *, now=None, tz=None):
         model = select_model(values, dates, today, annual_history=annual_history,
                              monthly_rows=monthly_rows, historical_channel=historical_channel)
         row = {"beer_id": beer["id"], "name": beer["name"], "stock_type": stock_type,
-               "stock_ml": state["volume_ml"], "keg_ml": beer["keg_ml"],
+               "stock_ml": state["volume_ml"], "keg_ml": beer["keg_ml"], "can_ml": beer["can_ml"],
                "supply_type": beer["supply_type"], "shared_keg_inventory": shared,
                "history_start_after_reconciliation": cutover.isoformat() if reconciled else None,
                "excluded_stockout_days": excluded, "history_quality": "partial",
@@ -400,6 +400,8 @@ def forecasts(db, *, now=None, tz=None):
             else:
                 row["with_scheduled_supply"] = project_with_receipts(state["volume_ml"], model["daily_ml"],
                     lead, beer["safety_days"], today, row["scheduled_receipts"])
+        row["historical_demand"] = [{"date": day.isoformat(), "volume_ml": round(volume, 2)}
+                                    for day, volume in zip(dates, values)]
         row["depletion_trajectory"] = depletion_trajectory(state["volume_ml"], model, today)
         row["conditional_trajectory"] = depletion_trajectory(state["volume_ml"], model, today, row["scheduled_receipts"])
         result.append(row)
