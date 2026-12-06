@@ -31,7 +31,8 @@ def create_app(database=None, *, public=None, credentials=None):
 
     @asynccontextmanager
     async def lifespan(app):
-        configure_logging()
+        Path(database).parent.mkdir(parents=True, exist_ok=True)
+        configure_logging(source="app", database=database)
         configured = credentials
         if configured is None:
             password = os.environ.get("BREWFORECAST_PASSWORD", "")
