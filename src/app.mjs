@@ -1031,7 +1031,7 @@ async function operationalLogs() {
       rows=data.records;
       offset=start;
       next=data.next_offset;
-      output.replaceChildren(table(['Time (UTC)','Level','Event','Details'],rows.map(r=>[
+      output.replaceChildren(table(['Local time','Level','Event','Details'],rows.map(r=>[
         formatTimestamp(r.timestamp),r.level,r.event.replaceAll('_',' '),
         Object.entries(r).filter(([k])=>!['timestamp','level','event'].includes(k)).map(([k,v])=>k+': '+v).join(' · ')
       ])));
@@ -1060,13 +1060,43 @@ async function operationalLogs() {
 }
 
 const views = {Overview:overview,'POS monitor':posMonitor,'Logs':operationalLogs,Forecasts:forecasts,Inventory:inventory,Beers:beers,'POS mappings':mappings,Production:production,'Historical import':historicalImport,'Historical sales':historicalDashboard};
-const nav = el('nav',{className:'tabs',ariaLabel:'Brewery operations'});
-for (const name of Object.keys(views)) nav.append(el('button',{type:'button',textContent:name,onclick:()=>render(name)}));
-nav.append(el('button',{type:'button',textContent:'Refresh',onclick:()=>render(current)}));
+const nav = el('nav',{className:'header-nav',ariaLabel:'Brewery operations'});
+const groups = [
+  ['Planning',['Forecasts','Production']],
+  ['Stock',['Inventory','Beers']],
+  ['Sales',['Historical sales','Historical import']],
+  ['POS',['POS monitor','POS mappings']],
+  ['System',['Logs']]
+];
+const viewButton = name => el('button',{type:'button',className:'nav-view',textContent:name,onclick:()=>{
+  for(const group of nav.querySelectorAll('details')) group.open=false;
+  render(name);
+}});
+nav.append(viewButton('Overview'));
+for(const [label,names] of groups){
+  const menu=el('details',{className:'nav-group'});
+  const summary=text('summary',label);
+  menu.append(summary,el('div',{className:'nav-options'},...names.map(viewButton)));
+  menu.addEventListener('toggle',()=>{
+    if(menu.open) for(const other of nav.querySelectorAll('details')) if(other!==menu) other.open=false;
+  });
+  nav.append(menu);
+}
+nav.append(el('button',{type:'button',className:'nav-refresh',textContent:'Refresh',onclick:()=>render(current)}));
+document.addEventListener('click',event=>{
+  if(!nav.contains(event.target)) for(const group of nav.querySelectorAll('details')) group.open=false;
+});
+nav.addEventListener('keydown',event=>{
+  if(event.key==='Escape'){
+    const opened=nav.querySelector('details[open]');
+    if(opened){opened.open=false;opened.querySelector('summary').focus();}
+  }
+});
 async function render(name, keepStatus = false) {
   current = name;
   const token = ++generation;
-  for (const button of nav.querySelectorAll('button')) button.setAttribute('aria-pressed',String(button.textContent===name));
+  for (const button of nav.querySelectorAll('.nav-view')) button.setAttribute('aria-pressed',String(button.textContent===name));
+  for (const group of nav.querySelectorAll('details')) group.classList.toggle('active',Boolean(group.querySelector('[aria-pressed="true"]')));
   panel.replaceChildren(text('p','Loading…'));
   if (!keepStatus) status.textContent = '';
   try {
@@ -1076,11 +1106,11 @@ async function render(name, keepStatus = false) {
     if (token === generation) panel.replaceChildren(el('p',{className:'warning',textContent:error.message}));
   }
 }
-main.append(text('h2','Brewery production forecasting'));
 if (readBuildInfo()?.edition === 'offline' || location.protocol === 'file:') {
   main.append(text('p','The live BrewForecast server is required for inventory and forecasts.'));
 } else {
-  main.append(nav,status,panel);
+  document.getElementById('navigation').append(nav);
+  main.append(status,panel);
   render(current);
 }
 document.body.dataset.ready = 'true';
