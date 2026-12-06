@@ -40,14 +40,17 @@ test('daily depletion displays conditional arrivals and first stockout',async ({
   const point={date:'2026-12-06',opening_ml:2000,arrival_ml:0,demand_ml:2000,closing_ml:0,stockout:true};
   await page.route('**/api/forecasts',route=>route.fulfill({json:{as_of:'2026-12-06',unmapped_variants:[],forecasts:[{
     name:'Test IPA',stock_type:'draft',status:'brew_now',stock_ml:2000,forecast:{daily_ml:2000},
-    depletion_trajectory:[point],conditional_trajectory:[{...point,arrival_ml:4000,closing_ml:4000,stockout:false}]
+    stockout_date:'2026-12-06',depletion_trajectory:[point],conditional_trajectory:[{...point,arrival_ml:4000,closing_ml:4000,stockout:false}]
   }]}}));
   await page.goto('/');
-  await page.getByText('Without scheduled supply',{exact:true}).click();
-  await expect(page.getByText('2026-12-06 · 0.00 L · First stockout')).toBeVisible();
-  await page.getByText('With scheduled supply',{exact:true}).click();
-  await expect(page.getByText('Conditional arrival: 4.00 L')).toBeVisible();
-  await expect(page.getByRole('meter',{name:'With scheduled supply 2026-12-06'})).toHaveAttribute('value','4000');
+  const card=page.locator('article.forecast-card');
+  await expect(card.getByText('First stockout: 2026-12-06',{exact:false})).toBeVisible();
+  await expect(card.getByText('Conditional arrival: 2026-12-06 · 4.00 L',{exact:true})).toBeVisible();
+  await card.getByText('Chart data table',{exact:true}).click();
+  const baseline=card.locator('section').filter({has:page.getByRole('heading',{name:'Without scheduled supply',exact:true})}).filter({has:page.getByRole('table')}).last();
+  await expect(baseline.getByRole('cell',{name:'0.00',exact:true})).toBeVisible();
+  const conditional=card.locator('section').filter({has:page.getByRole('heading',{name:'With scheduled supply',exact:true})}).filter({has:page.getByRole('table')}).last();
+  await expect(conditional.getByRole('cell',{name:'4.00',exact:true})).toBeVisible();
   const coverage=await page.coverage.stopJSCoverage();
   await mkdir('frontend-coverage',{recursive:true});
   await writeFile('frontend-coverage/depletion-trajectory.json',JSON.stringify(coverage));
