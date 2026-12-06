@@ -201,7 +201,9 @@ def inventory_snapshot(db):
             state = {"beer_id": beer["id"], "name": beer["name"], "stock_type": stock_type,
                      "counted_at": count["occurred_at"] if count else None,
                      "volume_ml": None, "pos_consumed_ml": 0, "manual_delta_ml": 0,
-                     "keg_ml": beer["keg_ml"]}
+                     "keg_ml": beer["keg_ml"],
+                     "physical_pool": bool((beer["draft_enabled"] or beer["can_inventory_mode"] == "on_demand")
+                         if stock_type == "draft" else (beer["can_enabled"] and beer["can_inventory_mode"] == "separate"))}
             if count:
                 state["volume_ml"] = count["volume_ml"]
                 state["manual_delta_ml"] = db.execute("""SELECT COALESCE(SUM(volume_ml),0)
@@ -249,8 +251,9 @@ def inventory_snapshot(db):
             except (InvalidOperation, ValueError):
                 invalid += 1
                 continue
-            if shared and mapping["channel"] == "can":
-                used = int((Decimal(used) * 10000 / (10000 - beer["can_loss_bps"])).quantize(
+            if shared and mapping["channel"] in ("draft", "can"):
+                loss = beer["can_loss_bps"] if mapping["channel"] == "can" else beer["loss_bps"]
+                used = int((Decimal(used) * 10000 / (10000 - loss)).quantize(
                     Decimal("1"), rounding=ROUND_HALF_UP))
             state["pos_consumed_ml"] += used
     for state in states.values():
