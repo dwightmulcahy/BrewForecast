@@ -250,7 +250,7 @@ def channel_forecast(db, beer, channel, volumes, first, today, tz, monthly_rows)
     """Independent observed demand, not a separate physical stock balance."""
     if not volumes:
         return {"status": "no_observed_sales", "forecast": None}
-    stock_type = "can" if channel == "can" else "draft"
+    stock_type = "can" if channel == "can" and beer["can_inventory_mode"] != "on_demand" else "draft"
     start = max(first or today, min(volumes), today - timedelta(days=90))
     dates = []
     values, excluded = eligible_days(db, beer["id"], stock_type, volumes, start, today, tz, dates=dates)
@@ -324,11 +324,19 @@ def forecasts(db, *, now=None, tz=None):
         if not beer:
             continue
         stock_type = state["stock_type"]
-        channels = ("can",) if stock_type == "can" else ("draft", "distribution")
+        shared = beer["can_inventory_mode"] == "on_demand"
+        if stock_type == "can" and (shared or not beer["can_enabled"]):
+            continue
+        if stock_type == "draft" and not (beer["draft_enabled"] or shared):
+            continue
+        channels = ("can",) if stock_type == "can" else (
+            (("draft", "distribution") if beer["draft_enabled"] else ()) + (("can",) if shared else ()))
+        lead = beer["purchase_lead_days"] if beer["supply_type"] == "purchased" else beer["lead_days"]
         combined = defaultdict(float)
         channel_models = {}
         for channel in channels:
-            factor = 10000 / (10000 - beer["loss_bps"]) if channel == "draft" else 1
+            factor = (10000 / (10000 - beer["loss_bps"]) if channel == "draft" else
+                      10000 / (10000 - beer["can_loss_bps"]) if shared and channel == "can" else 1)
             volumes = {day: volume * factor for day, volume in sales[(beer["id"], channel)].items()}
             channel_models[channel] = channel_forecast(db, beer, channel, volumes, first, today, tz, monthly_rows)
             if channel == "distribution" and not include_distribution:
@@ -347,22 +355,23 @@ def forecasts(db, *, now=None, tz=None):
             annual_history = list(zip(annual_dates, annual_values))
         # The aggregate taproom profile is applicable only to draft-only demand.
         # Do not use distribution-can totals as a proxy for all packaged sales.
-        historical_channel = 'taproom' if stock_type == 'draft' and (not include_distribution or not sales[(beer['id'], 'distribution')]) else None
+        historical_channel = 'taproom' if stock_type == 'draft' and not shared and (not include_distribution or not sales[(beer['id'], 'distribution')]) else None
         model = select_model(values, dates, today, annual_history=annual_history,
                              monthly_rows=monthly_rows, historical_channel=historical_channel)
         row = {"beer_id": beer["id"], "name": beer["name"], "stock_type": stock_type,
                "stock_ml": state["volume_ml"], "keg_ml": beer["keg_ml"],
+               "supply_type": beer["supply_type"], "shared_keg_inventory": shared,
                "excluded_stockout_days": excluded, "history_quality": "partial",
                "forecast": model, "channel_forecasts": channel_models, "status": "insufficient_history"}
         if model:
             if model["month_weekday_profile_ml"] is not None:
-                row.update(project_profile(state["volume_ml"], model, beer["lead_days"], beer["safety_days"], today))
+                row.update(project_profile(state["volume_ml"], model, lead, beer["safety_days"], today))
             elif model["monthly_profile_ml"] is not None:
-                row.update(project_monthly(state["volume_ml"], model["monthly_profile_ml"], beer["lead_days"], beer["safety_days"], today))
+                row.update(project_monthly(state["volume_ml"], model["monthly_profile_ml"], lead, beer["safety_days"], today))
             elif model["daily_profile_ml"] is not None:
-                row.update(project_daily(state["volume_ml"], model["daily_profile_ml"], beer["lead_days"], beer["safety_days"], today))
+                row.update(project_daily(state["volume_ml"], model["daily_profile_ml"], lead, beer["safety_days"], today))
             else:
-                row.update(project(state["volume_ml"], model["daily_ml"], beer["lead_days"], beer["safety_days"], today))
+                row.update(project(state["volume_ml"], model["daily_ml"], lead, beer["safety_days"], today))
         if stale or snapshot["unmapped_variants"] or snapshot["invalid_receipt_count"]:
             row["provisional"] = True
         else:
@@ -375,16 +384,16 @@ def forecasts(db, *, now=None, tz=None):
         if model:
             if model["month_weekday_profile_ml"] is not None:
                 row["with_scheduled_supply"] = project_profile(state["volume_ml"], model,
-                    beer["lead_days"], beer["safety_days"], today, row["scheduled_receipts"])
+                    lead, beer["safety_days"], today, row["scheduled_receipts"])
             elif model["monthly_profile_ml"] is not None:
                 row["with_scheduled_supply"] = project_monthly(state["volume_ml"], model["monthly_profile_ml"],
-                    beer["lead_days"], beer["safety_days"], today, row["scheduled_receipts"])
+                    lead, beer["safety_days"], today, row["scheduled_receipts"])
             elif model["daily_profile_ml"] is not None:
                 row["with_scheduled_supply"] = project_daily(state["volume_ml"], model["daily_profile_ml"],
-                    beer["lead_days"], beer["safety_days"], today, row["scheduled_receipts"])
+                    lead, beer["safety_days"], today, row["scheduled_receipts"])
             else:
                 row["with_scheduled_supply"] = project_with_receipts(state["volume_ml"], model["daily_ml"],
-                    beer["lead_days"], beer["safety_days"], today, row["scheduled_receipts"])
+                    lead, beer["safety_days"], today, row["scheduled_receipts"])
         row["depletion_trajectory"] = depletion_trajectory(state["volume_ml"], model, today)
         row["conditional_trajectory"] = depletion_trajectory(state["volume_ml"], model, today, row["scheduled_receipts"])
         result.append(row)
