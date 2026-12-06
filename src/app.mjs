@@ -1,6 +1,23 @@
 import { initVersionLabel, readBuildInfo } from './about.mjs';
 
 initVersionLabel();
+const themeChoice = document.createElement('select');
+themeChoice.setAttribute('aria-label','Color theme');
+for (const [value,label] of [['system','System'],['light','Light'],['dark','Dark']]) {
+  themeChoice.add(new Option(label,value));
+}
+let savedTheme='system';
+try { savedTheme=localStorage.getItem('brewforecast.theme') || 'system'; } catch {}
+themeChoice.value=['system','light','dark'].includes(savedTheme)?savedTheme:'system';
+document.documentElement.dataset.theme=themeChoice.value;
+themeChoice.addEventListener('change',()=>{
+  document.documentElement.dataset.theme=themeChoice.value;
+  try { localStorage.setItem('brewforecast.theme',themeChoice.value); } catch {}
+});
+const themeLabel=document.createElement('label');
+themeLabel.className='theme-picker';
+themeLabel.append('Theme',themeChoice);
+document.querySelector('.topbar').append(themeLabel);
 const main = document.querySelector('#main');
 const el = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
