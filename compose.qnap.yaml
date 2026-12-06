@@ -9,12 +9,15 @@ services:
     environment:
       BREWFORECAST_REQUIRE_AUTH: "1"
       BREWFORECAST_RUNTIME_IDENTITY: "${PUID:-1000}:${PGID:-1000}"
+      BREWFORECAST_BACKUP_DIR: /backups
+      BREWFORECAST_REQUIRE_ISOLATED_BACKUP: "1"
       BREWFORECAST_USERNAME: ${BREWFORECAST_USERNAME:-admin}
       BREWFORECAST_PASSWORD: ${BREWFORECAST_PASSWORD:-}
     ports:
       - "${HOST_PORT:-8080}:8080"
     volumes:
       - ${QNAP_DATA_DIR:-/share/Data/config/brewforecast}:/data
+      - ${QNAP_BACKUP_DIR:-/share/Data/backups/brewforecast}:/backups
     init: true
     read_only: true
     tmpfs:
@@ -40,11 +43,14 @@ services:
         required: false
     environment:
       BREWFORECAST_RUNTIME_IDENTITY: "${PUID:-1000}:${PGID:-1000}"
+      BREWFORECAST_BACKUP_DIR: /backups
+      BREWFORECAST_REQUIRE_ISOLATED_BACKUP: "1"
     depends_on:
       app:
         condition: service_healthy
     volumes:
       - ${QNAP_DATA_DIR:-/share/Data/config/brewforecast}:/data
+      - ${QNAP_BACKUP_DIR:-/share/Data/backups/brewforecast}:/backups
     init: true
     read_only: true
     tmpfs:
