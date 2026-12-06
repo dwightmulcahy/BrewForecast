@@ -1,5 +1,7 @@
 """Run a read-only sync explicitly; scheduling is a separate integration."""
 import os
+import fcntl
+from pathlib import Path
 import logging
 import time
 from brewforecast.logging_config import configure_logging, event
@@ -12,6 +14,14 @@ from brewforecast.sync import synchronize
 def main():
     database = os.environ.get("BREWFORECAST_DB", "data/brewforecast.sqlite3")
     token = os.environ.get("LOYVERSE_API_TOKEN", "")
+    path = Path(database).resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_name(path.name + '.pos-run.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        _run(database, token)
+
+
+def _run(database, token):
     with LoyverseClient(token) as client:
         initialize(database)
         for resource in ("stores", "categories", "items", "receipts"):
