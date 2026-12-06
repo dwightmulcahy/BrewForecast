@@ -71,3 +71,29 @@ details .editor { margin:12px 0 0; }
 .schedule-bar { height: 1rem; background: #167d86; }
 .schedule-inactive { background: #777; }
 .schedule-conflict { background: repeating-linear-gradient(45deg,#b45309 0 6px,#fbbf24 6px 12px); }
+
+/* Compact, grouped header navigation; native details supports keyboard operation. */
+.brand { display:flex; align-items:center; gap:8px; flex-shrink:0; }
+.brand img { display:block; object-fit:contain; }
+#navigation { flex:1 1 auto; min-width:0; }
+.header-nav { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
+.header-nav button,.nav-group summary { font:inherit; font-size:14px; color:var(--muted); background:transparent; border:0; border-radius:6px; padding:8px 10px; cursor:pointer; white-space:nowrap; }
+.nav-group { position:relative; }
+.nav-group summary { list-style:none; font-weight:500; }
+.nav-group summary::-webkit-details-marker { display:none; }
+.nav-group summary::after { content:" ▾"; font-size:11px; }
+.header-nav button:hover,.nav-group summary:hover,.nav-group[open] summary { color:var(--ink); background:var(--bg); }
+.header-nav .nav-view[aria-pressed="true"],.nav-group.active summary { color:var(--accent); background:var(--bg); font-weight:600; }
+.nav-options { position:absolute; z-index:20; top:calc(100% + 4px); left:0; min-width:180px; padding:5px; border:1px solid var(--line); border-radius:9px; background:var(--panel); box-shadow:0 8px 24px #0003; }
+.nav-options button { display:block; width:100%; text-align:left; }
+.nav-refresh { margin-left:4px; }
+.topbar .about-link { font-size:14px; }
+.topbar .theme-picker { margin-inline-start:0; }
+main > .notice:empty { display:none; }
+.about-brand { display:flex; align-items:center; gap:14px; margin-bottom:16px; }
+.about-brand img { width:60px; height:60px; }
+dialog.about .about-brand h2 { margin:0; font-size:24px; }
+.about-tagline { color:var(--muted); font-size:14px; margin:2px 0 0; }
+.about-description { margin:0 0 18px; font-size:14px; }
+@media(max-width:900px) { #navigation { order:5; flex-basis:100%; border-top:1px solid var(--line); padding-top:8px; } .topbar .theme-picker { margin-inline-start:auto; } }
+@media(max-width:480px) { .header-nav button,.nav-group summary { padding:9px 7px; } .nav-group:nth-last-child(-n+3) .nav-options { left:auto; right:0; } .brand img { width:30px; height:30px; } .topbar h1 { font-size:18px; } }
