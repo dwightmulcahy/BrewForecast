@@ -92,20 +92,89 @@ const beerFields = b => [
   field('Supply type','supply_type','select',b.supply_type ?? 'house_brewed',[['house_brewed','House brewed'],['purchased','Purchased']]),
   field('Supplier','supplier','text',b.supplier ?? ''),
   field('Purchase lead (days)','purchase_lead_days','number',b.purchase_lead_days ?? 7),
+  field('Draft / kegs','draft_enabled','checkbox',b.draft_enabled ?? true),
+  field('Cans','can_enabled','checkbox',b.can_enabled ?? true),
+  field('Can inventory method','can_inventory_mode','select',b.can_inventory_mode ?? 'separate',[['separate','Separate packaged stock'],['on_demand','Can on demand from kegs']]),
+  field('Can volume (mL)','can_ml','number',b.can_ml ?? 355),
+  field('Canning loss (%)','can_loss','number',(b.can_loss_bps ?? 0)/100),
 ];
 function beerPayload(f) {
   return {name:f.name.value.trim(), style:f.style.value.trim(), keg_ml:Number(f.keg_ml.value),
     loss_bps:Math.round(Number(f.loss.value)*100), lead_days:Number(f.lead_days.value),
     safety_days:Number(f.safety_days.value), batch_yield_ml:Number(f.batch_yield_ml.value), active:f.active.checked,
-    supply_type:f.supply_type.value, supplier:f.supplier.value.trim(), purchase_lead_days:Number(f.purchase_lead_days.value)};
+    supply_type:f.supply_type.value, supplier:f.supplier.value.trim(), purchase_lead_days:Number(f.purchase_lead_days.value),
+    draft_enabled:f.draft_enabled.checked, can_enabled:f.can_enabled.checked,
+    can_inventory_mode:f.can_inventory_mode.value, can_ml:Number(f.can_ml.value),
+    can_loss_bps:Math.round(Number(f.can_loss.value)*100)};
 }
 const beerEditor = b => {
   const fields = beerFields(b);
   fields[1].querySelector('input').required = false;
   fields[3].querySelector('input').step = '0.01';
   fields[9].querySelector('input').required = false;
-  return form(b.id ? 'Edit ' + b.name : 'Add beer', fields, 'Save beer',
-    f => api('beers' + (b.id ? '/' + b.id : ''), b.id ? 'PUT' : 'POST', beerPayload(f)));
+  let preview = null;
+  const node = form(b.id ? 'Edit ' + b.name : 'Add beer', fields, 'Save beer', async f => {
+    const replacement = beerPayload(f);
+    if (preview && f.confirm_counts.checked) {
+      return api('beers/'+b.id+'/reconciliation','POST',{
+        replacement, expected:preview.expected, draft_ml:Number(f.reconcile_draft.value),
+        can_ml:Number(f.reconcile_can.value), reason:f.reconcile_reason.value.trim(),
+        confirm_physical_counts:true
+      });
+    }
+    return api('beers' + (b.id ? '/' + b.id : ''), b.id ? 'PUT' : 'POST', replacement);
+  });
+  if (b.id) {
+    const counts = el('fieldset',{hidden:true},text('legend','Confirm physical inventory'),
+      text('p','Count physical stock now. Enter zero for retired pools. Existing inventory history is retained.'),
+      field('Actual keg stock (mL)','reconcile_draft','number',''),
+      field('Actual packaged stock (mL)','reconcile_can','number',''),
+      field('Reconciliation reason','reconcile_reason','text',''),
+      field('Confirm physical counts','confirm_counts','checkbox',false));
+    const summary = text('p','');
+    const review = el('button',{type:'button',textContent:'Preview inventory reconciliation'});
+    node.insertBefore(review,node.lastChild);
+    node.insertBefore(summary,node.lastChild);
+    node.insertBefore(counts,node.lastChild);
+    for (const input of counts.querySelectorAll('input')) input.disabled=true;
+    review.addEventListener('click',async()=>{
+      review.disabled=true;
+      try {
+        preview=await api('beers/'+b.id+'/reconciliation');
+        summary.textContent='Current calculated stock: '+preview.stocks.map(s=>s.stock_type+': '+liters(s.volume_ml)).join(' · ')+
+          '. Mappings: '+preview.mappings.length+' · Active batches: '+preview.batches.filter(x=>!['completed','cancelled'].includes(x.status)).length;
+        counts.hidden=false;
+        for(const input of counts.querySelectorAll('input')) input.disabled=false;
+        node.elements.confirm_counts.checked=false;
+      } catch(error) { status.textContent=error.message; }
+      finally { review.disabled=false; }
+    });
+  }
+  const f = node.elements;
+  f.can_loss.step = '0.01';
+  const refresh = () => {
+    const purchased = f.supply_type.value === 'purchased';
+    const cans = f.can_enabled.checked;
+    if (purchased || !cans) f.can_inventory_mode.value = 'separate';
+    const demand = cans && f.can_inventory_mode.value === 'on_demand';
+    const keg = f.draft_enabled.checked || demand;
+    const show = (name, visible) => {
+      const label = f[name].closest('label');
+      label.hidden = !visible;
+      label.style.display = visible ? '' : 'none';
+      f[name].disabled = !visible;
+    };
+    for (const key of ['keg_ml','loss']) show(key,keg);
+    for (const key of ['lead_days','batch_yield_ml']) show(key,!purchased);
+    for (const key of ['supplier','purchase_lead_days']) show(key,purchased);
+    show('can_inventory_mode',cans && !purchased);
+    show('can_ml',cans);
+    show('can_loss',demand);
+    f.draft_enabled.setCustomValidity(!f.draft_enabled.checked && !cans ? 'Enable at least one sales format' : '');
+  };
+  for (const key of ['supply_type','draft_enabled','can_enabled','can_inventory_mode']) f[key].addEventListener('change',refresh);
+  refresh();
+  return node;
 };
 
 async function overview() {

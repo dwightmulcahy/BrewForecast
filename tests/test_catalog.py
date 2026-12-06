@@ -59,3 +59,47 @@ def test_supply_classification(tmp_path):
         assert saved["purchase_lead_days"] == 5
         for invalid in ({"supply_type": "other"}, {"purchase_lead_days": -1}, {"purchase_lead_days": 366}):
             assert client.post("/api/beers", json={**data, **invalid}, headers=HEADERS).status_code == 422
+
+
+def test_beer_sales_formats(tmp_path):
+    path = tmp_path / "db"
+    with TestClient(create_app(path)) as client:
+        def create(data):
+            return client.post("/api/beers", json=data, headers=HEADERS)
+        legacy = create({"name": "Legacy"}).json()
+        assert legacy["draft_enabled"] and legacy["can_enabled"]
+        assert legacy["can_inventory_mode"] == "separate"
+        purchased = {"name": "Purchased cans", "supply_type": "purchased",
+                     "draft_enabled": False, "can_enabled": True, "can_ml": 473}
+        result = create(purchased)
+        assert result.status_code == 201
+        identity = result.json()["id"]
+        assert not result.json()["draft_enabled"]
+        assert client.put(f"/api/beers/{identity}", json={**purchased, "can_ml": 355}, headers=HEADERS).status_code == 200
+        assert next(b for b in client.get("/api/beers").json() if b["id"] == identity)["can_ml"] == 355
+        for invalid in ({"draft_enabled": False, "can_enabled": False},
+                        {"supply_type": "purchased", "can_inventory_mode": "on_demand"},
+                        {"can_enabled": False, "can_inventory_mode": "on_demand"},
+                        {"can_ml": 0}, {"can_loss_bps": 10000}):
+            assert create({"name": "Invalid", **invalid}).status_code == 422
+        assert create({"name": "House", "can_inventory_mode": "on_demand"}).status_code == 201
+        with connection(path) as db:
+            db.execute("INSERT INTO product_mappings VALUES (?, ?, ?, ?)", ("synthetic", legacy["id"], 473, "draft"))
+        assert client.put(f"/api/beers/{legacy['id']}", json={"name": "Legacy", "can_inventory_mode": "on_demand"}, headers=HEADERS).status_code == 409
+
+
+def test_supply_type_change_requires_reconciliation(tmp_path):
+    path = tmp_path / "db"
+    with TestClient(create_app(path)) as client:
+        beer = client.post("/api/beers", json={"name": "Synthetic house"},
+                           headers=HEADERS).json()
+        identity = beer["id"]
+        with connection(path) as db:
+            db.execute("INSERT INTO product_mappings VALUES (?, ?, ?, ?)",
+                       ("synthetic", identity, 473, "draft"))
+        replacement = {"name": "Synthetic house", "supply_type": "purchased"}
+        result = client.put(f"/api/beers/{identity}", json=replacement, headers=HEADERS)
+        assert result.status_code == 409
+        assert client.get("/api/beers").json()[0]["supply_type"] == "house_brewed"
+        with connection(path) as db:
+            assert db.execute("SELECT beer_id FROM product_mappings").fetchone()[0] == identity

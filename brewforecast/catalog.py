@@ -1,6 +1,7 @@
 """Beer configuration and explicit POS variant mappings."""
 from datetime import datetime, timezone
 import json
+import hashlib
 import sqlite3
 from typing import Literal
 
@@ -8,6 +9,8 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, model_validator
 
 from brewforecast.db import connection
+from brewforecast.inventory import inventory_snapshot
+from brewforecast.sync import timestamp
 
 
 class Beer(BaseModel):
@@ -22,6 +25,50 @@ class Beer(BaseModel):
     supply_type: Literal['house_brewed', 'purchased'] = 'house_brewed'
     supplier: str = Field(default='', max_length=120)
     purchase_lead_days: int = Field(default=7, ge=0, le=365)
+    draft_enabled: bool = True
+    can_enabled: bool = True
+    can_inventory_mode: Literal["separate", "on_demand"] = "separate"
+    can_ml: int = Field(default=355, gt=0, le=10000)
+    can_loss_bps: int = Field(default=0, ge=0, lt=10000)
+
+    @model_validator(mode="after")
+    def validate_formats(self):
+        if not self.draft_enabled and not self.can_enabled:
+            raise ValueError("Enable at least one sales format")
+        if self.can_inventory_mode == "on_demand" and (
+            not self.can_enabled or self.supply_type == "purchased"
+        ):
+            raise ValueError("On-demand cans require enabled house-brewed cans")
+        return self
+
+
+FORMAT_KEYS = ("supply_type", "draft_enabled", "can_enabled", "can_inventory_mode")
+
+
+class FormatReconciliation(BaseModel):
+    replacement: Beer
+    expected: str = Field(pattern=r"^[a-f0-9]{64}$")
+    draft_ml: int = Field(ge=0, le=100000000)
+    can_ml: int = Field(ge=0, le=100000000)
+    reason: str = Field(min_length=10, max_length=500, pattern=r"\S")
+    confirm_physical_counts: Literal[True]
+
+
+def reconciliation_state(db, beer_id):
+    beer = db.execute("SELECT * FROM beers WHERE id=?", (beer_id,)).fetchone()
+    if beer is None:
+        raise HTTPException(404, "Beer not found")
+    mappings = [dict(r) for r in db.execute(
+        "SELECT * FROM product_mappings WHERE beer_id=? ORDER BY variant_id", (beer_id,))]
+    batches = [dict(r) for r in db.execute(
+        "SELECT * FROM batches WHERE beer_id=? ORDER BY id", (beer_id,))]
+    events = [dict(r) for r in db.execute(
+        "SELECT * FROM stock_events WHERE beer_id=? ORDER BY id", (beer_id,))]
+    stocks = [s for s in inventory_snapshot(db)["stocks"] if s["beer_id"] == beer_id]
+    data = {"beer": dict(beer), "mappings": mappings, "batches": batches,
+            "events": events, "stocks": stocks}
+    token = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+    return {**data, "expected": token}
 
 
 class Mapping(BaseModel):
@@ -59,8 +106,8 @@ def catalog_router(database):
         try:
             with connection(database) as db:
                 cursor = db.execute("""INSERT INTO beers
-                    (name, style, keg_ml, loss_bps, lead_days, safety_days, batch_yield_ml, active, supply_type, supplier, purchase_lead_days)
-                    VALUES (:name, :style, :keg_ml, :loss_bps, :lead_days, :safety_days, :batch_yield_ml, :active, :supply_type, :supplier, :purchase_lead_days)""",
+                    (name, style, keg_ml, loss_bps, lead_days, safety_days, batch_yield_ml, active, supply_type, supplier, purchase_lead_days, draft_enabled, can_enabled, can_inventory_mode, can_ml, can_loss_bps)
+                    VALUES (:name, :style, :keg_ml, :loss_bps, :lead_days, :safety_days, :batch_yield_ml, :active, :supply_type, :supplier, :purchase_lead_days, :draft_enabled, :can_enabled, :can_inventory_mode, :can_ml, :can_loss_bps)""",
                     beer.model_dump())
                 return {"id": cursor.lastrowid, **beer.model_dump()}
         except sqlite3.IntegrityError:
@@ -70,16 +117,73 @@ def catalog_router(database):
     def update_beer(beer_id: int, beer: Beer):
         try:
             with connection(database) as db:
+                db.execute("BEGIN IMMEDIATE")
+                old = db.execute("SELECT * FROM beers WHERE id=?", (beer_id,)).fetchone()
+                if old and any(old[key] != getattr(beer, key) for key in
+                               FORMAT_KEYS):
+                    if db.execute("SELECT 1 FROM stock_events WHERE beer_id=? LIMIT 1", (beer_id,)).fetchone() or db.execute(
+                        "SELECT 1 FROM product_mappings WHERE beer_id=? LIMIT 1", (beer_id,)
+                    ).fetchone() or db.execute("SELECT 1 FROM batches WHERE beer_id=? LIMIT 1", (beer_id,)).fetchone():
+                        raise HTTPException(409, "Existing stock, batches or mappings require reconciliation before changing sales formats")
                 cursor = db.execute("""UPDATE beers SET name=:name, style=:style,
                     keg_ml=:keg_ml, loss_bps=:loss_bps, lead_days=:lead_days,
                     safety_days=:safety_days, batch_yield_ml=:batch_yield_ml, active=:active,
                     supply_type=:supply_type, supplier=:supplier, purchase_lead_days=:purchase_lead_days
+                    , draft_enabled=:draft_enabled, can_enabled=:can_enabled,
+                    can_inventory_mode=:can_inventory_mode, can_ml=:can_ml, can_loss_bps=:can_loss_bps
                     WHERE id=:id""", {"id": beer_id, **beer.model_dump()})
                 if not cursor.rowcount:
                     raise HTTPException(404, "Beer not found")
                 return {"id": beer_id, **beer.model_dump()}
         except sqlite3.IntegrityError:
             raise HTTPException(409, "Beer name already exists") from None
+
+    @router.get("/beers/{beer_id}/reconciliation")
+    def preview_reconciliation(beer_id: int):
+        with connection(database) as db:
+            db.execute("BEGIN")
+            state = reconciliation_state(db, beer_id)
+            return {key: state[key] for key in ("beer", "mappings", "batches", "stocks", "expected")}
+
+    @router.post("/beers/{beer_id}/reconciliation")
+    def reconcile_formats(beer_id: int, change: FormatReconciliation):
+        try:
+            with connection(database) as db:
+                db.execute("BEGIN IMMEDIATE")
+                state = reconciliation_state(db, beer_id)
+                if state["expected"] != change.expected:
+                    raise HTTPException(409, "Inventory or configuration changed; preview again")
+                old = state["beer"]
+                new = change.replacement.model_dump()
+                if all(old[key] == new[key] for key in FORMAT_KEYS):
+                    raise HTTPException(422, "No sales format or supply change requested")
+                keg = new["draft_enabled"] or new["can_inventory_mode"] == "on_demand"
+                packaged = new["can_enabled"] and new["can_inventory_mode"] == "separate"
+                if (not keg and change.draft_ml) or (not packaged and change.can_ml):
+                    raise HTTPException(422, "Retired inventory pools must be physically empty")
+                if any((m["channel"] == "can" and not new["can_enabled"]) or
+                       (m["channel"] in ("draft", "distribution") and not new["draft_enabled"])
+                       for m in state["mappings"]):
+                    raise HTTPException(409, "Reconcile incompatible POS mappings first")
+                if any(b["status"] not in ("completed", "cancelled") and
+                       ((b["draft_ml"] and not keg) or (b["can_ml"] and not packaged)
+                        or new["supply_type"] == "purchased") for b in state["batches"]):
+                    raise HTTPException(409, "Resolve incompatible active production batches first")
+                now = timestamp(datetime.now(timezone.utc).isoformat())
+                # A new physical count supersedes earlier ledger activity, without deleting it.
+                audit = json.dumps({"reason": change.reason, "before": old, "after": new,
+                                    "previous_stocks": state["stocks"]}, sort_keys=True)
+                for stock_type, volume in (("draft", change.draft_ml), ("can", change.can_ml)):
+                    db.execute("""INSERT INTO stock_events
+                        (event_key,beer_id,stock_type,occurred_at,kind,volume_ml,note,recorded_at)
+                        VALUES (?,?,?,?, 'count',?,?,?)""",
+                        (f"reconciliation:{change.expected}:{stock_type}", beer_id,
+                         stock_type, now, volume, audit, now))
+                assignments = ",".join(f"{key}=:{key}" for key in new)
+                db.execute(f"UPDATE beers SET {assignments} WHERE id=:id", {**new, "id": beer_id})
+                return {"id": beer_id, **new}
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, "Reconciliation conflicts with existing records") from None
 
     @router.get("/pos/variants")
     def variants():

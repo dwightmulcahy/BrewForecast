@@ -28,8 +28,8 @@ class StockEvent(BaseModel):
 
     @model_validator(mode="after")
     def validate_event(self):
-        if self.event_key.startswith("production:"):
-            raise ValueError("Production event keys are reserved")
+        if self.event_key.startswith(("production:", "reconciliation:")):
+            raise ValueError("Production and reconciliation event keys are reserved")
         if self.occurred_at > datetime.now(timezone.utc):
             raise ValueError("Inventory events cannot be in the future")
         if self.volume_ml is not None:
@@ -126,8 +126,8 @@ def editable_event(db, event_id, expected_revision, action):
     if row is None:
         raise HTTPException(404, "Inventory event not found")
     old = dict(row)
-    if old["event_key"].startswith("production:"):
-        raise HTTPException(403, "Production-generated inventory events cannot be edited")
+    if old["event_key"].startswith(("production:", "reconciliation:")):
+        raise HTTPException(403, "Production and reconciliation inventory events cannot be edited")
     if old["revision"] != expected_revision:
         raise HTTPException(409, "Inventory event changed; reload before editing")
     if action == "restore":
