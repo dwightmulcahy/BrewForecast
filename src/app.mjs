@@ -373,6 +373,56 @@ async function mappings() {
     }),...(items.length ? [] : [text('p','No POS variants imported yet.')])];
 }
 
+function productionTimeline(equipment,batches,beers) {
+  const dayMs=86400000;
+  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Costa_Rica',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  const start=field('Schedule start','start','date',today);
+  const duration=field('Schedule days','duration','select','30',[['14','14 days'],['30','30 days'],['60','60 days'],['90','90 days']]);
+  const output=el('div',{});
+  const reservations=batches.flatMap(b=>[
+    ['brewhouse',b.brewhouse_id,b.brew_date,b.brew_date],
+    ['fermenter',b.fermenter_id,b.brew_date,b.transfer_date],
+    ['brite',b.brite_id,b.transfer_date,b.ready_date]
+  ].map(([kind,id,from,to])=>({b,kind,id,from,to})));
+  const active=r=>!['completed','cancelled'].includes(r.b.status);
+  const overlaps=r=>active(r)&&reservations.some(o=>o!==r&&active(o)&&o.id===r.id&&o.from<=r.to&&r.from<=o.to);
+  function draw() {
+    const origin=Date.parse(start.querySelector('input').value+'T00:00:00Z');
+    const days=Number(duration.querySelector('select').value);
+    if(!Number.isFinite(origin)) {
+      output.replaceChildren(text('p','Choose a valid start date.'));
+      return;
+    }
+    const last=origin+(days-1)*dayMs;
+    const visible=reservations.filter(r=>Date.parse(r.from)<=last&&Date.parse(r.to)>=origin);
+    const grid=el('div',{className:'editor'});
+    for(const vessel of equipment) {
+      const records=visible.filter(r=>r.id===vessel.id);
+      grid.append(text('h4',vessel.name+' · '+vessel.kind+(vessel.active?'':' · inactive')));
+      if(!records.length) grid.append(text('p','No scheduled reservations in this period.'));
+      for(const r of records) {
+        const a=Math.max(0,(Date.parse(r.from)-origin)/dayMs);
+        const z=Math.min(days-1,(Date.parse(r.to)-origin)/dayMs);
+        const label='Batch '+r.b.id+' · '+(beers.find(b=>b.id===r.b.beer_id)?.name??'Unknown beer')+' · '+r.b.status+(overlaps(r)?' · overlapping reservation':'');
+        const track=el('div',{className:'schedule-track'});
+        const bar=el('div',{className:'schedule-bar'+(active(r)?'':' schedule-inactive')+(overlaps(r)?' schedule-conflict':''),title:label});
+        bar.style.marginInlineStart=(100*a/days)+'%';
+        bar.style.width=(100*(z-a+1)/days)+'%';
+        track.append(bar);
+        grid.append(text('p',label+' · '+r.from+' to '+r.to),track);
+      }
+    }
+    output.replaceChildren(text('p','Schedule window: '+new Date(origin).toISOString().slice(0,10)+' to '+new Date(last).toISOString().slice(0,10)),
+      grid,table(['Equipment','Batch','Scheduled from','Scheduled through','Status','Reservation overlap'],visible.map(r=>[
+        equipment.find(e=>e.id===r.id)?.name??r.kind,r.b.id,r.from,r.to,r.b.status,overlaps(r)?'Yes':'No'
+      ])));
+  }
+  for(const control of [start,duration]) control.addEventListener('change',draw);
+  draw();
+  return el('section',{},text('h3','Equipment occupancy schedule'),text('p','Inclusive planned reservation dates, not actual vessel occupancy. Actual stage timestamps are not recorded; completed and cancelled batches are historical plans only.'),
+    el('div',{className:'fields'},start,duration),output);
+}
+
 async function production() {
   const [equipment, batches, beers] = await Promise.all([api('production/equipment'),api('production/batches'),api('beers')]);
   const choices = beers.filter(b=>b.active).map(b=>[b.id,b.name]);
@@ -409,7 +459,7 @@ async function production() {
     if(active) actions.push(form('Cancel batch',[],'Cancel batch',()=>{if(!confirm('Cancel this production batch?')) throw new Error('Cancellation aborted.'); return api('production/batches/'+b.id+'/status','POST',{status:'cancelled'});}));
     return el('details',{className:'editor'},text('summary','Batch '+b.id+' · '+(beers.find(x=>x.id===b.beer_id)?.name??'Beer')+' · '+b.status+' · '+b.ready_date),...actions);
   });
-  return [text('h2','Production scheduling'),text('p','Planned batches reserve equipment by date. Only completed packaging increases physical stock. Record opening stock counts before packaging.'),
+  return [text('h2','Production scheduling'),productionTimeline(equipment,batches,beers),text('p','Planned batches reserve equipment by date. Only completed packaging increases physical stock. Record opening stock counts before packaging.'),
     table(['Batch','Beer','Brew','Transfer','Ready','Fermenter','Brite','Status'],batches.map(b=>[b.id,beers.find(x=>x.id===b.beer_id)?.name,b.brew_date,b.transfer_date,b.ready_date,equipment.find(e=>e.id===b.fermenter_id)?.name,equipment.find(e=>e.id===b.brite_id)?.name,b.status])),
     ...(choices.length?[batchForm({})]:[text('p','Add an active beer first.')]),...nodes,text('h3','Equipment configuration'),
     ...equipment.map(e=>el('details',{className:'editor'},text('summary',e.name+' · '+liters(e.capacity_ml)),form('Equipment settings',[field('Capacity (mL)','capacity_ml','number',e.capacity_ml),field('Active','active','checkbox',e.active)],'Save equipment',f=>api('production/equipment/'+e.id,'PUT',{capacity_ml:Number(f.capacity_ml.value),active:f.active.checked}))))];
