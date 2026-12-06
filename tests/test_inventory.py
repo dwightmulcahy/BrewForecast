@@ -215,3 +215,31 @@ def test_edit_move_event_recalculates_both_stock_streams(tmp_path):
         stocks = client.get("/api/inventory").json()["stocks"]
         assert next(s["volume_ml"] for s in stocks if s["beer_id"]==1 and s["stock_type"]=="draft") is None
         assert next(s["volume_ml"] for s in stocks if s["beer_id"]==2 and s["stock_type"]=="draft") == 10000
+
+
+def test_original_quantity_survives_edits_and_audit(tmp_path):
+    path = tmp_path / "db"
+    with TestClient(create_app(path)) as client:
+        client.post("/api/beers", json={"name":"IPA"}, headers=HEADERS)
+        base = {"event_key":"original","beer_id":1,"stock_type":"draft",
+                "occurred_at":"2026-01-01T00:00:00Z","kind":"adjustment",
+                "quantity":"-1.5","unit":"sixtel","note":"Original adjustment"}
+        result = client.post("/api/inventory/events",json=base,headers=HEADERS).json()
+        assert (result["original_quantity"],result["original_unit"],result["volume_ml"]) == ("-1.5","sixtel",-29337)
+        assert client.post("/api/inventory/events",json={**base,"quantity":"-1.50"},headers=HEADERS).status_code == 201
+        assert client.post("/api/inventory/events",json={**base,"quantity":"-29337","unit":"ml"},headers=HEADERS).status_code == 409
+        endpoint = "/api/inventory/events/"+str(result["id"])
+        edited = client.put(endpoint,json={"expected_revision":1,"event":{**base,"quantity":"2.5","unit":"l"}},headers=HEADERS)
+        assert edited.status_code == 200
+        assert edited.json()["original_unit"] == "l"
+        audit = client.get(endpoint+"/audit").json()[0]
+        assert json.loads(audit["old_event"])["original_quantity"] == "-1.5"
+        assert json.loads(audit["new_event"])["original_quantity"] == "2.5"
+        legacy = {k:v for k,v in base.items() if k not in ("quantity","unit")}
+        legacy.update(event_key="legacy",volume_ml=100)
+        assert client.post("/api/inventory/events",json=legacy,headers=HEADERS).json()["original_unit"] is None
+        for day,size in (("2026-07-15",473),("2026-08-15",355)):
+            response=client.post("/api/inventory/events",json={**base,"event_key":day,"stock_type":"can","kind":"count","quantity":"2","unit":"can","occurred_at":day+"T12:00:00Z"},headers=HEADERS)
+            assert response.status_code == 201
+            assert response.json()["volume_ml"] == 2*size
+            assert response.json()["original_unit"] == "can"
