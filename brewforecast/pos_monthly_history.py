@@ -16,7 +16,7 @@ CHANNELS = {"draft": ("taproom_pints", "pint_ml"),
             "can": ("distribution_cans", "can_ml")}
 
 
-def pos_monthly_observations(db, *, now=None):
+def pos_monthly_observations(db, *, now=None, requested_month=None):
     now = now or datetime.now(timezone.utc)
     today = now.astimezone(TZ).date()
     mappings = {r["variant_id"]: r["channel"] for r in
@@ -70,6 +70,8 @@ def pos_monthly_observations(db, *, now=None):
         month = date.fromisoformat(key)
         if month < today.replace(day=1):
             months[month]
+    if requested_month is not None:
+        months[requested_month]
     rows = []
     for month, bucket in sorted(months.items()):
         sizes = effective_packaging(db, month)
@@ -93,9 +95,11 @@ def pos_monthly_observations(db, *, now=None):
         result["fingerprint"] = sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
         approval = verified.get(result["month"])
         if (approval and approval["fingerprint"] == result["fingerprint"]
-                and watermark and not invalid_receipts and not result["unmapped_lines"]
+                and sync_covers_month(watermark, month) and not invalid_receipts and not result["unmapped_lines"]
                 and not result["invalid_lines"] and month < today.replace(day=1)):
             result["status"] = "complete"
+            result["confirmed_zero"] = all(result[k] == 0 for k in
+                ("taproom_ml", "distribution_keg_ml", "distribution_can_ml"))
             result["eligible_for_seasonality"] = all(result[k] >= 0 for k in
                 ("taproom_ml", "distribution_keg_ml", "distribution_can_ml"))
             result["verified_at"] = approval["verified_at"]
@@ -103,6 +107,18 @@ def pos_monthly_observations(db, *, now=None):
         rows.append(result)
     return {"rows": rows, "last_successful_sync": watermark[0] if watermark else None,
             "invalid_receipts": invalid_receipts, "coverage": "unverified"}
+
+
+def sync_covers_month(watermark, month):
+    """A sync past month-end is necessary, never sufficient, for approval."""
+    from calendar import monthrange
+    from datetime import timedelta
+    end = month + timedelta(days=monthrange(month.year, month.month)[1])
+    try:
+        synced = datetime.fromisoformat(timestamp(watermark)).astimezone(TZ)
+    except LoyverseError:
+        return False
+    return synced.date() >= end
 
 
 def reconcile_months(csv_rows, pos_rows):
