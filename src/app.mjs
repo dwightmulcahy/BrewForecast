@@ -185,7 +185,7 @@ async function overview() {
   const month=history.rows.find(r=>r.month===currentMonth);
   const previous=history.rows.filter(r=>r.month<currentMonth&&r.status==='complete').at(-1);
   const groups=['draft','can'].map(type=>{
-    const rows=stock.stocks.filter(r=>r.stock_type===type);
+    const rows=stock.stocks.filter(r=>r.stock_type===type&&r.physical_pool!==false);
     const known=rows.filter(r=>r.volume_ml!=null);
     return [type, known.length?liters(known.reduce((sum,r)=>sum+r.volume_ml,0)):'Not counted',
       known.length+' of '+rows.length+' stock records counted'];
@@ -229,18 +229,18 @@ async function forecasts() {
   if (data.unmapped_variants.length) warnings.push(data.unmapped_variants.length + ' unmapped POS variants.');
   if (data.invalid_receipt_count) warnings.push('Some receipt data could not be processed.');
   const cards = data.forecasts.map(f => el('article', {className:'forecast-card'},
-    text('h3', f.name + ' · ' + f.stock_type),
+    text('h3', f.name + ' · ' + (f.shared_keg_inventory ? 'Shared keg stock' : f.stock_type)),
     el('strong', {className:f.status === 'brew_now' ? 'urgent' : '', textContent:f.status.replaceAll('_',' ')}),
     el('dl', {}, ...[
       ['Inventory', liters(f.stock_ml)], ['Daily demand', f.forecast ? liters(f.forecast.daily_ml) : 'Insufficient history'],
-      ['Days remaining', f.days_remaining], ['Brew by', f.brew_date], ['Stockout', f.stockout_date],
+      ['Days remaining', f.days_remaining], [f.supply_type==='purchased'?'Order by':'Brew by', f.brew_date], ['Stockout', f.stockout_date],
       ['Reorder level', f.reorder_ml == null ? null : liters(f.reorder_ml)], ['Backtest MAE', f.forecast ? liters(f.forecast.backtest_mae_ml) : null],
       ['Demand model', f.forecast?.method === 'annual_weekday' ? 'Annual and weekday pattern (calendar-day projection)' : f.forecast?.method === 'annual_seasonal' ? 'Annual seasonal pattern (calendar-month projection)' : f.forecast?.method === 'weekday' ? 'Weekday pattern (day-by-day stock projection)' : f.forecast?.method ?? null],
     ].flatMap(([k,v]) => [text('dt',k),text('dd',v)])),
     ...Object.entries(f.channel_forecasts ?? {}).map(([channel,detail])=>text('p',
-      ({draft:'Taproom draft',distribution:'Distribution kegs',can:'Packaged cans'})[channel]+': '+(detail.forecast ? liters(detail.forecast.daily_ml)+' / day' : detail.status.replaceAll('_',' ')))),
+      ({draft:'Taproom draft',distribution:'Distribution kegs',can:f.shared_keg_inventory?'On-demand cans':'Packaged cans'})[channel]+': '+(detail.forecast ? liters(detail.forecast.daily_ml)+' / day' : detail.status.replaceAll('_',' ')))),
     text('p', f.provisional ? 'Provisional: incomplete or stale data.' : 'Historical stock availability may be incomplete.'),
-    ...(f.with_scheduled_supply?.stockout_date ? [text('p','Conditional stockout with scheduled supply: '+f.with_scheduled_supply.stockout_date),text('p','Conditional brew date: '+f.with_scheduled_supply.brew_date)] : []),
+    ...(f.with_scheduled_supply?.stockout_date ? [text('p','Conditional stockout with scheduled supply: '+f.with_scheduled_supply.stockout_date),text('p',(f.supply_type==='purchased'?'Conditional order date: ':'Conditional brew date: ')+f.with_scheduled_supply.brew_date)] : []),
     ...(f.scheduled_receipts??[]).map(r=>text('p','Planned receipt: '+r.ready_date+' · '+liters(r.volume_ml))),depletionChart(f)));
   return [text('h2','Demand forecasts'), text('p','As of ' + data.as_of), settings, text('p','Excluding distribution changes projected demand only; recorded sales and physical stock deductions remain unchanged. Separate channel estimates remain visible.'), ...warnings.map(w => el('p',{className:'warning',textContent:w})),
     cards.length ? el('div',{className:'cards'},...cards) : text('p','Add beers and import sales to begin forecasting.')];
@@ -353,7 +353,7 @@ async function inventory() {
   const describeImpact = preview => preview.impact.map(i =>
     i.name+' · '+i.stock_type+': '+liters(i.before_ml)+' → '+liters(i.after_ml)).join('\\n');
   const eventRows = events.map(e => {
-    const managed = !e.revision || (e.event_key??'').startsWith('production:');
+    const managed = !e.revision || ['production:','reconciliation:'].some(prefix=>(e.event_key??'').startsWith(prefix));
     const deleted = Boolean(e.deleted_at);
     const controls = el('div',{className:'event-actions'});
     if (managed) {
@@ -426,8 +426,8 @@ async function inventory() {
     return [e.occurred_at,beers.find(b=>b.id===e.beer_id)?.name,e.stock_type,
       e.kind+(deleted?' (deleted)':''),e.original_unit && e.original_quantity != null ? el('div',{},text('strong',e.original_quantity+' '+e.original_unit),text('p',liters(e.volume_ml))) : el('div',{},text('span',liters(e.volume_ml)),text('p','Legacy / original unit unknown')),e.note,controls];
   });
-  return [text('h2','Inventory'),inventoryVisuals(data.stocks,events,beers,forecastData.forecasts??[]),text('p','Counts are physical baselines. Enter distribution only if it is not recorded in the POS.'),
-    table(['Beer','Stock','Volume','Sixtel equivalents','Counted at'],data.stocks.map(s=>[s.name,s.stock_type,liters(s.volume_ml),s.stock_type==='draft'&&s.volume_ml!=null?(s.volume_ml/s.keg_ml).toFixed(2):null,s.counted_at])),
+  return [text('h2','Inventory'),inventoryVisuals(data.stocks.filter(s=>s.physical_pool!==false),events,beers,forecastData.forecasts??[]),text('p','Counts are physical baselines. Enter distribution only if it is not recorded in the POS.'),
+    table(['Beer','Stock','Volume','Sixtel equivalents','Counted at'],data.stocks.filter(s=>s.physical_pool!==false).map(s=>[s.name,s.stock_type,liters(s.volume_ml),s.stock_type==='draft'&&s.volume_ml!=null?(s.volume_ml/s.keg_ml).toFixed(2):null,s.counted_at])),
     data.unmapped_variants.length ? el('section',{className:'warning'},
       text('p','Unmapped products (POS names; IDs shown only when catalog names are unavailable):'),
       el('ul',{},...(data.unmapped_products ?? data.unmapped_variants.map(variant_id=>({variant_id,display_name:variant_id})))
