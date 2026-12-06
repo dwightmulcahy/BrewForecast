@@ -191,6 +191,7 @@ def audit_event_change(db, old, updated, action, actor):
 def inventory_snapshot(db):
     beers = [dict(r) for r in db.execute("SELECT * FROM beers ORDER BY name")]
     mappings = {r["variant_id"]: dict(r) for r in db.execute("SELECT * FROM product_mappings")}
+    beer_by_id = {beer["id"]: beer for beer in beers}
     states = {}
     for beer in beers:
         for stock_type in ("draft", "can"):
@@ -234,7 +235,9 @@ def inventory_snapshot(db):
                 continue
             if mapping["channel"] == "ignored":
                 continue
-            stock_type = "can" if mapping["channel"] == "can" else "draft"
+            beer = beer_by_id[mapping["beer_id"]]
+            shared = beer["can_inventory_mode"] == "on_demand"
+            stock_type = "can" if mapping["channel"] == "can" and not shared else "draft"
             state = states[(mapping["beer_id"], stock_type)]
             if not state["counted_at"] or sold_at <= state["counted_at"]:
                 continue
@@ -246,6 +249,9 @@ def inventory_snapshot(db):
             except (InvalidOperation, ValueError):
                 invalid += 1
                 continue
+            if shared and mapping["channel"] == "can":
+                used = int((Decimal(used) * 10000 / (10000 - beer["can_loss_bps"])).quantize(
+                    Decimal("1"), rounding=ROUND_HALF_UP))
             state["pos_consumed_ml"] += used
     for state in states.values():
         if state["volume_ml"] is not None:
