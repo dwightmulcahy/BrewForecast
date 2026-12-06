@@ -22,6 +22,7 @@ from brewforecast.production import production_router
 from brewforecast.monthly_history import monthly_history_router
 from brewforecast.packaging import packaging_router
 from brewforecast.worker_status import read_status
+from brewforecast.worker_health import check as check_worker_health
 from brewforecast.log_api import logs_router
 from brewforecast.runtime_identity import validate_runtime
 from brewforecast.manual_sync import enqueue, read_request, THROTTLE_SECONDS
@@ -77,6 +78,8 @@ def create_app(database=None, *, public=None, credentials=None):
             response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Frame-Options"] = "DENY"
         response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'"
         return response
 
@@ -131,7 +134,8 @@ def create_app(database=None, *, public=None, credentials=None):
         if not request.app.state.credentials:
             raise HTTPException(403, "Authentication must be configured for manual synchronization")
         worker = read_status(database)
-        if "POS sync" not in worker.get("jobs", {}) or worker.get("state") != "running":
+        if ("POS sync" not in worker.get("jobs", {}) or
+                not check_worker_health({**os.environ, "BREWFORECAST_DB": str(database)})["healthy"]):
             raise HTTPException(503, "POS worker is not available")
         row, outcome = enqueue(database)
         return JSONResponse({**row, "outcome": outcome, "throttle_seconds": THROTTLE_SECONDS},

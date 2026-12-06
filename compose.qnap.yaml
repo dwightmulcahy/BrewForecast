@@ -16,8 +16,16 @@ services:
     ports:
       - "${HOST_PORT:-8080}:8080"
     volumes:
-      - ${QNAP_DATA_DIR:-/share/Data/config/brewforecast}:/data
-      - ${QNAP_BACKUP_DIR:-/share/Data/backups/brewforecast}:/backups
+      - type: bind
+        source: ${QNAP_DATA_DIR:-/share/Data/config/brewforecast}
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${QNAP_BACKUP_DIR:-/share/Data/backups/brewforecast}
+        target: /backups
+        bind:
+          create_host_path: false
     init: true
     read_only: true
     tmpfs:
@@ -49,8 +57,16 @@ services:
       app:
         condition: service_healthy
     volumes:
-      - ${QNAP_DATA_DIR:-/share/Data/config/brewforecast}:/data
-      - ${QNAP_BACKUP_DIR:-/share/Data/backups/brewforecast}:/backups
+      - type: bind
+        source: ${QNAP_DATA_DIR:-/share/Data/config/brewforecast}
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${QNAP_BACKUP_DIR:-/share/Data/backups/brewforecast}
+        target: /backups
+        bind:
+          create_host_path: false
     init: true
     read_only: true
     tmpfs:
