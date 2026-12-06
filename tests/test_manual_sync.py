@@ -69,3 +69,16 @@ def test_unconfigured_auth_cannot_queue(tmp_path, monkeypatch):
     monkeypatch.delenv("BREWFORECAST_REQUIRE_AUTH", raising=False)
     with TestClient(create_app(tmp_path / "db")) as client:
         assert client.post("/api/pos/manual-sync", headers=HEADERS).status_code == 403
+
+
+def test_stale_worker_rejected(tmp_path):
+    db = tmp_path / "db"
+    auth = ("ci", "synthetic-password")
+    with TestClient(create_app(db, credentials=auth)) as client:
+        status = WorkerStatus(status_path(db), now=lambda: datetime.now(timezone.utc)-timedelta(hours=25))
+        status.configure([("POS sync", 900, None)])
+        response = client.post("/api/pos/manual-sync", auth=auth, headers=HEADERS)
+        assert response.status_code == 503
+        assert response.headers["Referrer-Policy"] == "no-referrer"
+        assert response.headers["X-Frame-Options"] == "DENY"
+        assert read_request(db)["state"] == "idle"
