@@ -1,4 +1,5 @@
 import { initVersionLabel, readBuildInfo } from './about.mjs';
+import { formatTimestamp } from './timestamps.mjs';
 
 initVersionLabel();
 const themeChoice = document.createElement('select');
@@ -184,8 +185,8 @@ function manualSyncControl(worker) {
   const refresh=el('button',{type:'button',textContent:'Refresh sync status'});
   const show=data=>{
     feedback.textContent='Manual sync: '+data.state+
-      (data.finished_at?' · Finished '+data.finished_at:'')+
-      (data.requested_at?' · Requested '+data.requested_at:'');
+      (data.finished_at?' · Finished '+formatTimestamp(data.finished_at):'')+
+      (data.requested_at?' · Requested '+formatTimestamp(data.requested_at):'');
     syncButton.disabled=!available||['queued','running'].includes(data.state);
   };
   const load=async()=>{
@@ -226,7 +227,7 @@ async function overview() {
     ...groups.map(([type,volume,note])=>[type==='draft'?'Draft inventory':'Can inventory',volume,note]),
     ['Urgent supply recommendations',String(due.length),'Stock types, not distinct beers; excludes conditional incoming stock'],
     ['Active production batches',String(active.length),'Planned and in progress; not physical stock'],
-    ['Last successful POS sync',history.last_successful_sync||'Unavailable',forecast.stale_sales?'Stale or missing receipt watermark':'Receipt watermark current; completeness not implied'],
+    ['Last successful POS sync',formatTimestamp(history.last_successful_sync),forecast.stale_sales?'Stale or missing receipt watermark':'Receipt watermark current; completeness not implied'],
     ['POS worker status',sync?(sync.consecutive_failures?'Failures: '+sync.consecutive_failures:'No recorded consecutive failures'):'Unavailable',worker.state||'Unknown']
   ];
   return [text('h2','Brewery overview'),text('p','As of '+forecast.as_of+' · Costa Rica calendar. Volumes in liters; sales and physical inventory are independent.'),
@@ -387,7 +388,7 @@ function inventoryVisuals(stocks,events,beers,forecasts) {
     const rows=events.filter(e=>!e.deleted_at&&(id==='all'||String(e.beer_id)===id)&&(stock==='all'||e.stock_type===stock));
     const scale=Math.max(1,...rows.map(e=>Math.abs(e.volume_ml)));
     output.replaceChildren(...(rows.length?rows.map(e=>el('div',{className:'editor'},
-      text('p',e.occurred_at+' · '+(beers.find(b=>b.id===e.beer_id)?.name??'Unknown beer')+' · '+e.stock_type+' · '+e.kind),
+      text('p',formatTimestamp(e.occurred_at)+' · '+(beers.find(b=>b.id===e.beer_id)?.name??'Unknown beer')+' · '+e.stock_type+' · '+e.kind),
       text('p',(e.original_quantity!=null&&e.original_unit?e.original_quantity+' '+e.original_unit+' · ':'')+liters(e.volume_ml)+(e.kind==='count'?' · Physical baseline, not movement':'')),
       el('meter',{min:-scale,max:scale,value:e.volume_ml,ariaLabel:'Event '+e.id+' volume'}))):[text('p','No matching active inventory events.')]));
   }
@@ -545,11 +546,11 @@ async function inventory() {
         controls.append(open,mutate('Delete','delete'));
       }
     }
-    return [e.occurred_at,beers.find(b=>b.id===e.beer_id)?.name,e.stock_type,
+    return [formatTimestamp(e.occurred_at),beers.find(b=>b.id===e.beer_id)?.name,e.stock_type,
       e.kind+(deleted?' (deleted)':''),e.original_unit && e.original_quantity != null ? el('div',{},text('strong',e.original_quantity+' '+e.original_unit),text('p',liters(e.volume_ml))) : el('div',{},text('span',liters(e.volume_ml)),text('p','Legacy / original unit unknown')),e.note,controls];
   });
   return [text('h2','Inventory'),inventoryVisuals(data.stocks.filter(s=>s.physical_pool!==false),events,beers,forecastData.forecasts??[]),text('p','Counts are physical baselines. Enter distribution only if it is not recorded in the POS.'),
-    table(['Beer','Stock','Volume','Sixtel equivalents','Counted at'],data.stocks.filter(s=>s.physical_pool!==false).map(s=>[s.name,s.stock_type,liters(s.volume_ml),s.stock_type==='draft'&&s.volume_ml!=null?(s.volume_ml/s.keg_ml).toFixed(2):null,s.counted_at])),
+    table(['Beer','Stock','Volume','Sixtel equivalents','Counted at'],data.stocks.filter(s=>s.physical_pool!==false).map(s=>[s.name,s.stock_type,liters(s.volume_ml),s.stock_type==='draft'&&s.volume_ml!=null?(s.volume_ml/s.keg_ml).toFixed(2):null,formatTimestamp(s.counted_at)])),
     data.unmapped_variants.length ? el('section',{className:'warning'},
       text('p','Unmapped products (POS names; IDs shown only when catalog names are unavailable):'),
       el('ul',{},...(data.unmapped_products ?? data.unmapped_variants.map(variant_id=>({variant_id,display_name:variant_id})))
@@ -869,7 +870,7 @@ async function historicalDashboard() {
   const nodes = [text('h2','Historical sales dashboard'),text('p','Monthly aggregate sold volumes, not inventory or beer-specific demand. Missing months are not zero sales.')];
   nodes.push(historyVerification());
   if (!rows.length) return [...nodes,text('p','Import historical sales to see trends.')];
-  nodes.push(text('p','Last successful POS sync: '+(history.last_successful_sync || 'Not available')),
+  nodes.push(text('p','Last successful POS sync: '+formatTimestamp(history.last_successful_sync)),
     text('p','POS coverage requires explicit verification. Receipt activity does not establish complete history. Imported totals take precedence for overlapping months.'));
   if (history.invalid_receipts) nodes.push(text('p','Invalid POS receipts: '+history.invalid_receipts));
   const byMonth = new Map(rows.map(r=>[r.month,r]));
@@ -980,18 +981,18 @@ async function posMonitor() {
   const job=w.jobs?.['POS sync'];
   const age=w.heartbeat_at?Date.now()-Date.parse(w.heartbeat_at):NaN;
   const freshness=Number.isFinite(age)&&age>=-60000?(age>180000?'Heartbeat older than 3 minutes':'Recent heartbeat'):'Heartbeat unavailable';
-  const nodes=[text('h2','POS monitoring'),text('p','Operational diagnostics only; no raw receipts or credentials. All timestamps are UTC or ISO offsets.'),
+  const nodes=[text('h2','POS monitoring'),text('p','Operational diagnostics only; no raw receipts or credentials. Timestamps are shown in your browser local time.'),
     table(['Worker metric','Value'],[
-      ['Worker state',w.state],['Heartbeat',w.heartbeat_at],['Heartbeat observation',freshness],
-      ['Active job',w.active_job??'None reported'],['Last successful POS job',job?.last_success_at],
-      ['Last start',job?.last_started_at],['Last finish',job?.last_finished_at],['Next scheduled run',job?.next_run_at],
+      ['Worker state',w.state],['Heartbeat',formatTimestamp(w.heartbeat_at)],['Heartbeat observation',freshness],
+      ['Active job',w.active_job??'None reported'],['Last successful POS job',formatTimestamp(job?.last_success_at)],
+      ['Last start',formatTimestamp(job?.last_started_at)],['Last finish',formatTimestamp(job?.last_finished_at)],['Next scheduled run',formatTimestamp(job?.next_run_at)],
       ['Consecutive failures',job?.consecutive_failures],['Last error category',job?.last_error_type],
       ['Last duration (ms)',job?.last_duration_ms],['Progress',w.active_job==='POS sync'?'Running; page-level progress unavailable':'Not reported']
     ])];
   if(!job) nodes.push(text('p','POS worker job unavailable or not configured.'));
   if(!h) return [...nodes,text('p','Receipt diagnostics unavailable.')];
   nodes.push(text('h3','Receipt coverage'),text('p',h.warning),
-    table(['Receipt metric','Value'],[['Watermark',h.watermark],['Freshness',h.sync_current?'Current':'Stale or missing'],
+    table(['Receipt metric','Value'],[['Watermark',formatTimestamp(h.watermark)],['Freshness',h.sync_current?'Current':'Stale or missing'],
       ['Historical completeness',h.completeness],['First observed day',h.first_receipt_day],['Last observed day',h.last_receipt_day],
       ['Days with receipts',h.days_with_receipts],['Trailing receipt-free days',h.trailing_receipt_free_days],
       ...Object.entries(h.receipt_counts??{}).map(([k,v])=>[k,v])]),
@@ -1031,7 +1032,7 @@ async function operationalLogs() {
       offset=start;
       next=data.next_offset;
       output.replaceChildren(table(['Time (UTC)','Level','Event','Details'],rows.map(r=>[
-        r.timestamp,r.level,r.event.replaceAll('_',' '),
+        formatTimestamp(r.timestamp),r.level,r.event.replaceAll('_',' '),
         Object.entries(r).filter(([k])=>!['timestamp','level','event'].includes(k)).map(([k,v])=>k+': '+v).join(' · ')
       ])));
       notice.textContent=!data.available?'Log storage unavailable.':!rows.length?'No matching log records.':

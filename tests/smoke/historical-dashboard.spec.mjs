@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 
+test.use({timezoneId:'America/Costa_Rica'});
+
 test('historical dashboard displays actual imported volumes and comparable months', async ({page})=>{
   await page.coverage.startJSCoverage({resetOnNavigation:false});
   let empty=true;
@@ -77,7 +79,7 @@ test('historical dashboard displays actual imported volumes and comparable month
   await expect(page.locator('table').filter({has:page.getByRole('columnheader',{name:'YoY total'})}).getByText('Loyverse POS',{exact:true})).toBeVisible();
   await expect(page.locator('table').filter({has:page.getByRole('columnheader',{name:'YoY total'})}).getByText('partial',{exact:true})).toBeVisible();
   await expect(page.getByText('2026-03-01 to 2026-03-05',{exact:true})).toBeVisible();
-  await expect(page.getByText('Last successful POS sync: 2026-03-05T12:00:00Z')).toBeVisible();
+  await expect(page.getByText('Last successful POS sync: Mar 5, 2026, 6:00:00 AM')).toBeVisible();
   await expect(page.getByText('Invalid POS receipts: 1')).toBeVisible();
   await expect(page.getByRole('heading',{name:'POS receipt diagnostics'})).toBeVisible();
   await expect(page.locator('table').filter({has:page.getByRole('columnheader',{name:'YoY total'})}).getByText('Not comparable',{exact:true})).toHaveCount(4);
