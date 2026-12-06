@@ -1,0 +1,52 @@
+import json
+from datetime import datetime, timedelta, timezone
+
+from fastapi.testclient import TestClient
+
+from brewforecast.api import create_app
+from brewforecast.db import connection
+
+HEADERS = {"X-BrewForecast-Request": "1"}
+
+
+def test_shared_sales_deplete_one_physical_pool(tmp_path):
+    path = tmp_path / "db"
+    with TestClient(create_app(path)) as client:
+        def create(**payload):
+            return client.post("/api/beers", json=payload, headers=HEADERS).json()["id"]
+        shared = create(name="Shared", can_inventory_mode="on_demand",
+                        loss_bps=0, can_loss_bps=500)
+        purchased = create(name="Purchased", supply_type="purchased", draft_enabled=False)
+        now = datetime.now(timezone.utc)
+        start = (now - timedelta(days=20)).isoformat()
+        sale_time = (now - timedelta(days=1)).isoformat()
+        with connection(path) as db:
+            db.executemany("INSERT INTO product_mappings VALUES (?,?,?,?)",
+                           [("draft",shared,473,"draft"), ("can",shared,355,"can"),
+                            ("keg",shared,19558,"distribution"), ("purchased",purchased,473,"can")])
+            for beer, stock, volume in [(shared,"draft",50000),(purchased,"can",5000)]:
+                db.execute("""INSERT INTO stock_events
+                    (event_key,beer_id,stock_type,occurred_at,kind,volume_ml,note,recorded_at)
+                    VALUES (?,?,?,?,'count',?,'Synthetic count',?)""",
+                    (stock,beer,stock,start,volume,start))
+            lines = [{"variant_id": key, "quantity": quantity} for key, quantity in
+                     [("draft",2),("can",2),("keg",1),("purchased",1)]]
+            for key, kind, date in [("sale","SALE",sale_time),("refund","REFUND",sale_time),
+                                     ("old","SALE",(now-timedelta(days=21)).isoformat())]:
+                db.execute("INSERT INTO pos_records VALUES ('receipts',?,?,?)",
+                           (key,date,json.dumps({"receipt_type":kind,"receipt_date":date,"line_items":lines})))
+        snapshot = client.get("/api/inventory").json()
+        stocks = {(r["beer_id"],r["stock_type"]):r for r in snapshot["stocks"]}
+        assert stocks[(shared,"draft")]["volume_ml"] == 50000-946-747-19558
+        assert not stocks[(shared,"can")]["physical_pool"]
+        assert stocks[(purchased,"can")]["volume_ml"] == 4527
+        assert not stocks[(purchased,"draft")]["physical_pool"]
+        assert client.get("/api/inventory").json() == snapshot
+        forecasts = client.get("/api/forecasts").json()["forecasts"]
+        assert {(r["beer_id"],r["stock_type"]) for r in forecasts} == {(shared,"draft"),(purchased,"can")}
+        row = next(r for r in forecasts if r["beer_id"] == shared)
+        assert set(row["channel_forecasts"]) == {"draft","distribution","can"}
+        assert row["shared_keg_inventory"]
+        assert client.post("/api/inventory/events",headers=HEADERS,json={
+            "event_key":"invalid","beer_id":shared,"stock_type":"can","occurred_at":sale_time,
+            "kind":"count","volume_ml":10,"note":"Synthetic count"}).status_code == 422
