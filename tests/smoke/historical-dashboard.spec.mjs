@@ -5,6 +5,8 @@ test('historical dashboard displays actual imported volumes and comparable month
   await page.coverage.startJSCoverage({resetOnNavigation:false});
   let empty=true;
   let includePos=false;
+  let verified=false;
+  let blocked=false;
   const rows=[
     {month:'2024-01-01',taproom_ml:10000,distribution_keg_ml:10000,distribution_can_ml:0,total_ml:20000},
     {month:'2025-01-01',taproom_ml:20000,distribution_keg_ml:10000,distribution_can_ml:0,total_ml:30000},
@@ -15,6 +17,20 @@ test('historical dashboard displays actual imported volumes and comparable month
   const missing={factors:null,years:[],status:'insufficient_history'};
   await page.route('**/api/**',async route=>{
     const path=new URL(route.request().url()).pathname;
+    if(path.includes('/verification/')) {
+      if(route.request().method()==='PUT') {
+        expect(route.request().postDataJSON()).toEqual({fingerprint:'a'.repeat(64),note:'External report matches',confirmed_complete:true});
+        verified=true;
+      }
+      if(route.request().method()==='DELETE') {
+        expect(route.request().headers()['x-brewforecast-request']).toBe('1');
+        verified=false;
+        return route.fulfill({json:{revoked:true}});
+      }
+      return route.fulfill({json:{status:verified?'complete':'unverified',can_verify:!blocked,
+        fingerprint:'a'.repeat(64),total_ml:0,taproom_ml:0,distribution_keg_ml:0,distribution_can_ml:0,
+        unmapped_lines:0,invalid_lines:0,confirmed_zero:verified,verification_note:'External report matches'}});
+    }
     if(path.endsWith('/backtest')) return route.fulfill({json:{profiles:{
       taproom:{preferred_model:'historical_seasonal',models:{recent_daily_rate:{observations:12,mae_ml:1000,wape_pct:10,bias_ml:500},historical_seasonal:{observations:12,mae_ml:500,wape_pct:null,bias_ml:-100}}},
       distribution_keg:{models:null},distribution_can:{models:null}
@@ -51,6 +67,31 @@ test('historical dashboard displays actual imported volumes and comparable month
   await expect(page.getByText('Invalid POS receipts: 1')).toBeVisible();
   await expect(page.getByRole('heading',{name:'POS receipt diagnostics'})).toBeVisible();
   await expect(page.getByText('Not comparable',{exact:true})).toHaveCount(4);
+  await page.getByRole('button',{name:'Review POS month'}).click();
+  await expect(page.getByText('Choose a completed month.')).toBeVisible();
+  await page.getByLabel('POS month to review').fill('2025-03');
+  blocked=true;
+  await page.getByRole('button',{name:'Review POS month'}).click();
+  await expect(page.getByText('Cannot verify: complete the sync and resolve receipt diagnostics.')).toBeVisible();
+  blocked=false;
+  await page.getByRole('button',{name:'Review POS month'}).click();
+  await page.getByLabel('External report evidence (at least 10 characters)').fill('short');
+  await page.getByRole('button',{name:'Verify month',exact:true}).click();
+  await expect(page.getByRole('status')).toHaveText('Confirm external report comparison first.');
+  await page.getByLabel('I checked the complete external POS report and confirm these totals').check();
+  await page.getByRole('button',{name:'Verify month',exact:true}).click();
+  await expect(page.getByRole('status')).toHaveText('Provide at least 10 characters of evidence.');
+  await page.getByLabel('External report evidence (at least 10 characters)').fill('External report matches');
+  await page.getByRole('button',{name:'Verify month',exact:true}).click();
+  await expect(page.getByRole('status')).toHaveText('Saved.');
+  await page.getByLabel('POS month to review').fill('2025-03');
+  await page.getByRole('button',{name:'Review POS month'}).click();
+  await expect(page.getByText('Confirmed zero net sales.')).toBeVisible();
+  await page.getByRole('button',{name:'Revoke verification'}).click();
+  await expect(page.getByRole('status')).toHaveText('Confirm revocation first.');
+  await page.getByLabel('Confirm revocation').check();
+  await page.getByRole('button',{name:'Revoke verification'}).click();
+  await expect(page.getByRole('status')).toHaveText('Saved.');
   const coverage=await page.coverage.stopJSCoverage();
   await mkdir('frontend-coverage',{recursive:true});
   await writeFile('frontend-coverage/historical-dashboard.json',JSON.stringify(coverage));
