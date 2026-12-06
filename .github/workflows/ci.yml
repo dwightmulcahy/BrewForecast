@@ -114,6 +114,21 @@ jobs:
           docker compose -f compose.yaml build
           docker run --rm --entrypoint cat "$IMAGE" /app/public/build.json | tee build.json
           python3 -c "import json,sys; b=json.load(open('build.json')); assert (b['version'], b['commit'], b['repository']) == ('dev', sys.argv[1], 'https://github.com/${{ github.repository }}'), b" "$(git rev-parse --short=7 HEAD)"
+      - name: Verify numeric QNAP runtime identity
+        run: |
+          docker run --rm --user 12345:12346 --read-only --cap-drop ALL \
+            --security-opt no-new-privileges:true --tmpfs /data:uid=12345,gid=12346,mode=0700 \
+            -e BREWFORECAST_RUNTIME_IDENTITY=12345:12346 \
+            --entrypoint /opt/venv/bin/python "$IMAGE" -c 'from brewforecast.runtime_identity import validate_runtime; from brewforecast.db import initialize; validate_runtime("/data/test.db"); initialize("/data/test.db")'
+          if docker run --rm --user 0:0 -e BREWFORECAST_RUNTIME_IDENTITY=0:0 \
+            --entrypoint /opt/venv/bin/python "$IMAGE" -c 'from brewforecast.runtime_identity import validate_runtime; validate_runtime("/data/test.db")'; then
+            echo "Root identity unexpectedly accepted"; exit 1
+          fi
+          if docker run --rm --user 12345:12346 --read-only --tmpfs /data:uid=1000,gid=1000,mode=0700 \
+            -e BREWFORECAST_RUNTIME_IDENTITY=12345:12346 \
+            --entrypoint /opt/venv/bin/python "$IMAGE" -c 'from brewforecast.runtime_identity import validate_runtime; validate_runtime("/data/test.db")'; then
+            echo "Unwritable data directory unexpectedly accepted"; exit 1
+          fi
       - name: Start hardened container
         run: |
           docker run -d --name app -p ${PORT}:8080 \
