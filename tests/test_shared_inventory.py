@@ -50,3 +50,20 @@ def test_shared_sales_deplete_one_physical_pool(tmp_path):
         assert client.post("/api/inventory/events",headers=HEADERS,json={
             "event_key":"invalid","beer_id":shared,"stock_type":"can","occurred_at":sale_time,
             "kind":"count","volume_ml":10,"note":"Synthetic count"}).status_code == 422
+
+
+def test_mapping_validation_for_disabled_formats(tmp_path):
+    path = tmp_path / "db"
+    with TestClient(create_app(path)) as client:
+        beer = client.post("/api/beers", headers=HEADERS, json={
+            "name":"Purchased cans", "supply_type":"purchased", "draft_enabled":False}).json()
+        with connection(path) as db:
+            db.execute("INSERT INTO pos_records VALUES ('items','item','now',?)",
+                       (json.dumps({"variants":[{"id":"v"}]}),))
+        mapping = {"beer_id":beer["id"],"channel":"draft","serving_ml":473}
+        assert client.put("/api/pos/mappings/v", headers=HEADERS,json=mapping).status_code == 422
+        mapping["channel"]="can"
+        assert client.put("/api/pos/mappings/v", headers=HEADERS,json=mapping).status_code == 200
+        correction={"expected":mapping,"replacement":{**mapping,"channel":"distribution"},
+                    "reason":"Synthetic correction","confirm_historical_recalculation":True}
+        assert client.post("/api/pos/mappings/v/correct",headers=HEADERS,json=correction).status_code == 422
