@@ -113,3 +113,41 @@ def test_receipt_evidence_changes_even_if_totals_match(tmp_path):
         assert changed["total_ml"] == original["total_ml"] == 0
         assert changed["fingerprint"] != original["fingerprint"]
         assert changed["status"] == "unverified"
+
+
+def test_verified_months_feed_seasonality_without_overlap(tmp_path):
+    from brewforecast.pos_monthly_history import eligible_monthly_rows
+    from brewforecast.historical_seasonality import historical_profiles
+    from brewforecast.historical_backtest import historical_backtest
+    from datetime import date
+    path = tmp_path / "db"
+    initialize(path)
+    with connection(path) as db:
+        db.execute("INSERT INTO beers(name,keg_ml,loss_bps,lead_days,safety_days) VALUES ('Test',19558,400,21,7)")
+        db.execute("INSERT INTO product_mappings(variant_id,beer_id,channel,serving_ml) VALUES ('draft',1,'draft',473)")
+        db.execute("INSERT INTO sync_state VALUES ('receipts','2025-02-02T00:00:00Z')")
+        for year in (2023, 2024):
+            for month in range(1, 13):
+                key = f"{year}-{month:02d}-01"
+                data = {"receipt_date": key+"T12:00:00Z", "receipt_type": "SALE",
+                        "line_items": [{"variant_id": "draft", "quantity": month}]}
+                db.execute("INSERT INTO pos_records VALUES ('receipts',?,?,?)", (key,key,json.dumps(data)))
+        assert eligible_monthly_rows(db) == []
+        observations = pos_monthly_observations(db)["rows"]
+        for row in observations[:-1]:
+            db.execute("INSERT INTO pos_month_verification VALUES (?,?,?,?)",
+                       (row["month"],row["fingerprint"],"2025-02-02","External report checked"))
+        assert len(eligible_monthly_rows(db)) == 23
+        assert historical_profiles(db,date(2025,1,1))["taproom"]["factors"] is None
+        last = observations[-1]
+        db.execute("INSERT INTO pos_month_verification VALUES (?,?,?,?)",
+                   (last["month"],last["fingerprint"],"2025-02-02","External report checked"))
+        assert historical_profiles(db,date(2025,1,1))["taproom"]["years"] == [2023,2024]
+        db.execute("INSERT INTO monthly_sales VALUES ('2023-01-01',99,0,0,473,19558,473,'2025-02-02')")
+        rows = eligible_monthly_rows(db)
+        assert len(rows) == 24
+        assert rows[0]["taproom_pints"] == 99
+        assert rows[0]["source"] == "csv"
+        assert historical_backtest(db,date(2025,1,1))["taproom"]["models"] is None
+        db.execute("DELETE FROM pos_month_verification WHERE month='2024-12-01'")
+        assert historical_profiles(db,date(2025,1,1))["taproom"]["factors"] is None

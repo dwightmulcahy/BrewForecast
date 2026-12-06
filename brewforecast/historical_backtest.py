@@ -4,6 +4,7 @@ from datetime import date
 from statistics import mean
 
 from brewforecast.historical_seasonality import CHANNELS, seasonal_factors
+from brewforecast.pos_monthly_history import eligible_monthly_rows
 
 
 def metrics(actual, predicted):
@@ -53,5 +54,5 @@ def evaluate_channel(rows, as_of, channel):
 
 
 def historical_backtest(db, as_of):
-    rows = [dict(row) for row in db.execute("SELECT * FROM monthly_sales ORDER BY month")]
+    rows = eligible_monthly_rows(db)
     return {channel: evaluate_channel(rows, as_of, channel) for channel in CHANNELS}
