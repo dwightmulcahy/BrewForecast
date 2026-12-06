@@ -11,6 +11,7 @@ import tempfile
 from zoneinfo import ZoneInfo
 
 from brewforecast.backup import verify
+from brewforecast.backup_storage import validate_backup_storage
 from brewforecast.db import SCHEMA_VERSION
 from brewforecast.loyverse import LoyverseClient
 from brewforecast.worker import interval
@@ -118,6 +119,8 @@ def preflight(env=None, *, network=False):
     backup_enabled = env.get("BREWFORECAST_BACKUP_ENABLED", "1") == "1"
     directory = Path(env.get("BREWFORECAST_BACKUP_DIR", str(database.parent / "backups")))
     # Do not create directories or run backups as part of a diagnostic.
+    if env.get("BREWFORECAST_REQUIRE_ISOLATED_BACKUP") == "1":
+        run("backup_isolation", lambda: validate_backup_storage(database, directory, env), enabled=backup_enabled)
     run("backup_directory", lambda: check_directory(directory if directory.exists() else directory.parent),
         enabled=backup_enabled)
     run("loyverse", lambda: check_loyverse(env), enabled=bool(env.get("LOYVERSE_API_TOKEN")), optional=True)
