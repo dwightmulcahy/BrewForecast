@@ -95,7 +95,7 @@ def pos_monthly_observations(db, *, now=None, requested_month=None):
         result["fingerprint"] = sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
         approval = verified.get(result["month"])
         if (approval and approval["fingerprint"] == result["fingerprint"]
-                and sync_covers_month(watermark, month) and not invalid_receipts and not result["unmapped_lines"]
+                and sync_covers_month(watermark[0] if watermark else None, month) and not invalid_receipts and not result["unmapped_lines"]
                 and not result["invalid_lines"] and month < today.replace(day=1)):
             result["status"] = "complete"
             result["confirmed_zero"] = all(result[k] == 0 for k in
