@@ -92,3 +92,24 @@ def test_explicit_verification_zero_and_invalidation(tmp_path):
         assert not row["can_verify"]
         assert client.delete(url, auth=auth, headers=headers).json() == {"revoked": True}
         assert client.get("/api/history/monthly/verification/2025-01-02", auth=auth).status_code == 422
+
+
+def test_receipt_evidence_changes_even_if_totals_match(tmp_path):
+    path = tmp_path / "db"
+    initialize(path)
+    now = datetime(2026, 8, 3, tzinfo=timezone.utc)
+    with connection(path) as db:
+        db.execute("INSERT INTO sync_state VALUES ('receipts','2026-08-03T00:00:00Z')")
+        data = {"receipt_date": "2026-07-02T12:00:00Z", "receipt_type": "SALE",
+                "cancelled_at": "2026-07-02T13:00:00Z", "line_items": []}
+        db.execute("INSERT INTO pos_records VALUES ('receipts','r1','2026-07-02',?)", (json.dumps(data),))
+        original = pos_monthly_observations(db, now=now)["rows"][0]
+        db.execute("INSERT INTO pos_month_verification VALUES (?,?,?,?)",
+                   (original["month"], original["fingerprint"], now.isoformat(), "External report checked"))
+        assert pos_monthly_observations(db, now=now)["rows"][0]["status"] == "complete"
+        data["cancelled_at"] = "2026-07-02T14:00:00Z"
+        db.execute("UPDATE pos_records SET payload=? WHERE record_id='r1'", (json.dumps(data),))
+        changed = pos_monthly_observations(db, now=now)["rows"][0]
+        assert changed["total_ml"] == original["total_ml"] == 0
+        assert changed["fingerprint"] != original["fingerprint"]
+        assert changed["status"] == "unverified"
