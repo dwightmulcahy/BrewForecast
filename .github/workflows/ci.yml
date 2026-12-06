@@ -173,6 +173,8 @@ jobs:
           BASE_URL: http://localhost:${{ env.PORT }}
           BREWFORECAST_TEST_USERNAME: ci
           BREWFORECAST_TEST_PASSWORD: ci-only-password
+      - name: Test local timestamp conversion
+        run: node --test tests/timestamps.test.mjs
       - name: Test frontend coverage checker
         run: node --test tests/frontend_coverage.test.mjs
       - name: Enforce frontend executed-source coverage
