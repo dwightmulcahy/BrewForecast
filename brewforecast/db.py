@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 
 @contextmanager
@@ -180,6 +180,14 @@ def initialize(path):
                 note TEXT NOT NULL
             )""")
             db.execute("PRAGMA user_version = 14")
+
+        if version < 15:
+            db.execute("ALTER TABLE beers ADD COLUMN draft_enabled INTEGER NOT NULL DEFAULT 1 CHECK(draft_enabled IN (0,1))")
+            db.execute("ALTER TABLE beers ADD COLUMN can_enabled INTEGER NOT NULL DEFAULT 1 CHECK(can_enabled IN (0,1))")
+            db.execute("ALTER TABLE beers ADD COLUMN can_inventory_mode TEXT NOT NULL DEFAULT 'separate' CHECK(can_inventory_mode IN ('separate','on_demand'))")
+            db.execute("ALTER TABLE beers ADD COLUMN can_ml INTEGER NOT NULL DEFAULT 355 CHECK(can_ml BETWEEN 1 AND 10000)")
+            db.execute("ALTER TABLE beers ADD COLUMN can_loss_bps INTEGER NOT NULL DEFAULT 0 CHECK(can_loss_bps BETWEEN 0 AND 9999)")
+            db.execute("PRAGMA user_version = 15")
 
 
 def ready(path):

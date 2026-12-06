@@ -56,6 +56,8 @@ def test_schema_upgrade(tmp_path):
     with connection(database) as db:
         # Emulate an actual schema-v7 database, not just an older version marker.
         db.execute("DROP TABLE pos_month_verification")
+        for column in ("draft_enabled", "can_enabled", "can_inventory_mode", "can_ml", "can_loss_bps"):
+            db.execute(f"ALTER TABLE beers DROP COLUMN {column}")
         db.execute("ALTER TABLE beers DROP COLUMN purchase_lead_days")
         db.execute("ALTER TABLE beers DROP COLUMN supplier")
         db.execute("ALTER TABLE beers DROP COLUMN supply_type")
@@ -72,6 +74,6 @@ def test_schema_upgrade(tmp_path):
     initialize(database)
     initialize(database)
     with connection(database) as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 14
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 15
         assert db.execute("SELECT name FROM beers").fetchone()[0] == "Test"
         assert db.execute("SELECT COUNT(*) FROM monthly_sales").fetchone()[0] == 0
