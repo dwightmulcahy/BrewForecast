@@ -43,12 +43,15 @@ def evaluate_channel(rows, as_of, channel):
         seasonal.append(adjusted * factors[target.month - 1] * days)
         targets.append(target.isoformat())
     result = {"channel": channel, "months": targets, "status": "insufficient_history",
-              "models": None, "preferred_model": None}
+              "models": None, "preferred_model": None, "series": []}
     if len(actual) < 3:
         return result
     models = {"recent_daily_rate": metrics(actual, flat),
               "historical_seasonal": metrics(actual, seasonal)}
     result.update(status="available", models=models,
+                  series=[{"month": m, "actual_ml": a, "recent_daily_rate_ml": p,
+                           "historical_seasonal_ml": q}
+                          for m, a, p, q in zip(targets, actual, flat, seasonal)],
                   preferred_model=min(models, key=lambda k: models[k]["mae_ml"]))
     return result
 

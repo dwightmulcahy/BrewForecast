@@ -623,6 +623,23 @@ function historyVerification() {
     text('p','Compare a completed month with the external POS report before approving it, including months with no sales.'),month,button,review);
 }
 
+function accuracyChart(report) {
+  const rows=report.series??[];
+  if(!rows.length) return text('p','Aligned prediction series unavailable.');
+  const series=[['actual_ml','Actual'],['recent_daily_rate_ml','Recent daily rate'],['historical_seasonal_ml','Historical seasonal']];
+  const maximum=Math.max(1,...rows.flatMap(r=>series.map(([key])=>r[key])));
+  const minimum=Math.min(0,...rows.flatMap(r=>series.map(([key])=>r[key])));
+  const errorMax=Math.max(1,...rows.flatMap(r=>series.slice(1).map(([key])=>Math.abs(r[key]-r.actual_ml))));
+  return el('details',{className:'editor'},text('summary','Actual versus predicted monthly sales'),
+    text('p','Matched held-out months only; volume and absolute error in liters.'),
+    ...rows.map(r=>el('section',{},text('h4',r.month.slice(0,7)),
+      ...series.map(([key,label])=>el('div',{},text('p',label+': '+liters(r[key])),
+        el('meter',{min:minimum,max:maximum,value:r[key],ariaLabel:r.month+' '+label}),
+        ...(key==='actual_ml'?[]:[text('p','Absolute error: '+liters(Math.abs(r[key]-r.actual_ml))),
+          el('meter',{min:0,max:errorMax,value:Math.abs(r[key]-r.actual_ml),ariaLabel:r.month+' '+label+' error'})]))))),
+    table(['Month','Actual','Recent daily rate','Historical seasonal'],rows.map(r=>[r.month.slice(0,7),...series.map(([key])=>liters(r[key]))])));
+}
+
 async function historicalDashboard() {
   const [history, seasonal, backtest] = await Promise.all([api('history/monthly/unified'),api('history/monthly/seasonality'),api('history/monthly/backtest')]);
   const rows = history.rows;
@@ -728,7 +745,7 @@ async function historicalDashboard() {
     } else {
       nodes.push(text('p','Preferred model: '+report.preferred_model.replaceAll('_',' ')),
         table(['Model','Months','MAE','WAPE','Bias'],Object.entries(report.models).map(([name,m])=>[
-          name.replaceAll('_',' '),m.observations,liters(m.mae_ml),m.wape_pct===null?'Unavailable':m.wape_pct.toFixed(1)+'%',liters(m.bias_ml)])));
+          name.replaceAll('_',' '),m.observations,liters(m.mae_ml),m.wape_pct===null?'Unavailable':m.wape_pct.toFixed(1)+'%',liters(m.bias_ml)])),accuracyChart(report));
     }
   }
   return nodes;

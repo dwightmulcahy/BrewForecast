@@ -52,3 +52,15 @@ def test_api(tmp_path):
         assert result["validation"] == "rolling_one_month_ahead"
         assert result["profiles"]["taproom"]["preferred_model"] == "historical_seasonal"
         assert client.get(endpoint,auth=auth).status_code == 200
+
+
+def test_aligned_series():
+    result = evaluate_channel(sample(), date(2025,1,1), "taproom")
+    points = result["series"]
+    assert [p["month"] for p in points] == result["months"]
+    assert all(p["month"] < "2025-01-01" for p in points)
+    actual = [p["actual_ml"] for p in points]
+    assert actual[0] == 31 * 6 * 473
+    for model in ("recent_daily_rate", "historical_seasonal"):
+        assert metrics(actual, [p[model + "_ml"] for p in points]) == result["models"][model]
+    assert evaluate_channel([], date(2025,1,1), "taproom")["series"] == []
