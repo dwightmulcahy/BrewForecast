@@ -246,12 +246,12 @@ def project_profile(stock, model, lead, safety, today, receipts=()):
     return project_combined(stock, profile, lead, safety, today, receipts)
 
 
-def channel_forecast(db, beer, channel, volumes, first, today, tz, monthly_rows):
+def channel_forecast(db, beer, channel, volumes, first, today, tz, monthly_rows, cutover=None):
     """Independent observed demand, not a separate physical stock balance."""
     if not volumes:
         return {"status": "no_observed_sales", "forecast": None}
     stock_type = "can" if channel == "can" and beer["can_inventory_mode"] != "on_demand" else "draft"
-    start = max(first or today, min(volumes), today - timedelta(days=90))
+    start = max(first or today, min(volumes), today - timedelta(days=90), cutover or date.min)
     dates = []
     values, excluded = eligible_days(db, beer["id"], stock_type, volumes, start, today, tz, dates=dates)
     historical_channel = {"draft": "taproom", "distribution": "distribution_keg"}.get(channel)
@@ -325,6 +325,11 @@ def forecasts(db, *, now=None, tz=None):
             continue
         stock_type = state["stock_type"]
         shared = beer["can_inventory_mode"] == "on_demand"
+        # Physical availability before a format reconciliation is not comparable.
+        reconciled = db.execute("""SELECT MAX(occurred_at) FROM stock_events
+            WHERE beer_id=? AND event_key LIKE 'reconciliation:%'""", (beer["id"],)).fetchone()[0]
+        cutover = (datetime.fromisoformat(reconciled).astimezone(tz).date() + timedelta(days=1)
+                   if reconciled else date.min)
         if stock_type == "can" and (shared or not beer["can_enabled"]):
             continue
         if stock_type == "draft" and not (beer["draft_enabled"] or shared):
@@ -338,17 +343,17 @@ def forecasts(db, *, now=None, tz=None):
             factor = (10000 / (10000 - beer["loss_bps"]) if channel == "draft" else
                       10000 / (10000 - beer["can_loss_bps"]) if shared and channel == "can" else 1)
             volumes = {day: volume * factor for day, volume in sales[(beer["id"], channel)].items()}
-            channel_models[channel] = channel_forecast(db, beer, channel, volumes, first, today, tz, monthly_rows)
+            channel_models[channel] = channel_forecast(db, beer, channel, volumes, first, today, tz, monthly_rows, cutover)
             if channel == "distribution" and not include_distribution:
                 continue
             for day, volume in volumes.items():
                 combined[day] += volume
         # Avoid counting pre-introduction zeros as demand.
-        start = max(first or today, min(combined, default=today), today - timedelta(days=90))
+        start = max(first or today, min(combined, default=today), today - timedelta(days=90), cutover)
         dates = []
         values, excluded = eligible_days(db, beer["id"], stock_type, combined, start, today, tz, dates=dates)
         annual_history = []
-        annual_start = max(first or today, min(combined, default=today), today - timedelta(days=1096))
+        annual_start = max(first or today, min(combined, default=today), today - timedelta(days=1096), cutover)
         if (today - annual_start).days >= 730:
             annual_dates = []
             annual_values, _ = eligible_days(db, beer["id"], stock_type, combined, annual_start, today, tz, dates=annual_dates)
@@ -361,6 +366,7 @@ def forecasts(db, *, now=None, tz=None):
         row = {"beer_id": beer["id"], "name": beer["name"], "stock_type": stock_type,
                "stock_ml": state["volume_ml"], "keg_ml": beer["keg_ml"],
                "supply_type": beer["supply_type"], "shared_keg_inventory": shared,
+               "history_start_after_reconciliation": cutover.isoformat() if reconciled else None,
                "excluded_stockout_days": excluded, "history_quality": "partial",
                "forecast": model, "channel_forecasts": channel_models, "status": "insufficient_history"}
         if model:
