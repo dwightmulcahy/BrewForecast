@@ -23,6 +23,7 @@ from brewforecast.monthly_history import monthly_history_router
 from brewforecast.packaging import packaging_router
 from brewforecast.worker_status import read_status
 from brewforecast.log_api import logs_router
+from brewforecast.runtime_identity import validate_runtime
 
 
 def create_app(database=None, *, public=None, credentials=None):
@@ -32,6 +33,7 @@ def create_app(database=None, *, public=None, credentials=None):
 
     @asynccontextmanager
     async def lifespan(app):
+        validate_runtime(database)
         Path(database).parent.mkdir(parents=True, exist_ok=True)
         configure_logging(source="app", database=database)
         configured = credentials
