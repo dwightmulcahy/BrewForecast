@@ -177,8 +177,39 @@ async function forecasts() {
     cards.length ? el('div',{className:'cards'},...cards) : text('p','Add beers and import sales to begin forecasting.')];
 }
 
+function inventoryVisuals(stocks,events,beers,forecasts) {
+  const max=Math.max(1,...stocks.map(s=>Math.abs(s.volume_ml??0)));
+  const cards=stocks.map(s=>{
+    const prediction=forecasts.find(f=>f.beer_id===s.beer_id&&f.stock_type===s.stock_type);
+    const low=s.volume_ml!=null&&(s.volume_ml<=0||prediction?.status==='brew_now');
+    const label=s.volume_ml==null?'Unknown stock':s.volume_ml<0?'Negative balance':low?'Low stock':'Counted balance';
+    return el('article',{className:'forecast-card'},text('h4',s.name+' · '+s.stock_type),
+      text('strong',liters(s.volume_ml)),text('p',label),
+      ...(s.volume_ml==null?[]:[el('meter',{min:-max,max,value:s.volume_ml,ariaLabel:s.name+' '+s.stock_type+' balance'}),
+        text('p','Manual movement since count: '+liters(s.manual_delta_ml)),text('p','POS consumption since count: '+liters(s.pos_consumed_ml))]));
+  });
+  const beer=field('Movement beer','beer','select','all',[['all','All beers'],...beers.map(b=>[b.id,b.name])]);
+  const type=field('Movement stock type','stock','select','all',[['all','All stock types'],...stockChoices]);
+  const output=el('div',{});
+  function draw() {
+    const id=beer.querySelector('select').value, stock=type.querySelector('select').value;
+    const rows=events.filter(e=>!e.deleted_at&&(id==='all'||String(e.beer_id)===id)&&(stock==='all'||e.stock_type===stock));
+    const scale=Math.max(1,...rows.map(e=>Math.abs(e.volume_ml)));
+    output.replaceChildren(...(rows.length?rows.map(e=>el('div',{className:'editor'},
+      text('p',e.occurred_at+' · '+(beers.find(b=>b.id===e.beer_id)?.name??'Unknown beer')+' · '+e.stock_type+' · '+e.kind),
+      text('p',(e.original_quantity!=null&&e.original_unit?e.original_quantity+' '+e.original_unit+' · ':'')+liters(e.volume_ml)+(e.kind==='count'?' · Physical baseline, not movement':'')),
+      el('meter',{min:-scale,max:scale,value:e.volume_ml,ariaLabel:'Event '+e.id+' volume'}))):[text('p','No matching active inventory events.')]));
+  }
+  for(const c of [beer,type]) c.addEventListener('change',draw);
+  draw();
+  return el('section',{},text('h3','Stock balance visualization'),text('p','Current ledger balances; unknown counts are not zero. Low stock uses zero/negative balances or existing urgent forecasts.'),
+    el('div',{className:'cards'},...cards),text('h3','Recorded stock movement timeline'),
+    text('p','Latest 500 manual and production events; excludes deleted events and individual POS sales. Counts reset the baseline and are not additive.'),
+    el('div',{className:'fields'},beer,type),output);
+}
+
 async function inventory() {
-  const [data, beers, events, packaging] = await Promise.all([api('inventory'),api('beers'),api('inventory/events'),api('history/packaging')]);
+  const [data, beers, events, packaging, forecastData] = await Promise.all([api('inventory'),api('beers'),api('inventory/events'),api('history/packaging'),api('forecasts')]);
   const choices = beers.map(b => [b.id,b.name]);
   let pendingKey = null;
   let pendingPayload = null;
@@ -326,7 +357,7 @@ async function inventory() {
     return [e.occurred_at,beers.find(b=>b.id===e.beer_id)?.name,e.stock_type,
       e.kind+(deleted?' (deleted)':''),e.original_unit && e.original_quantity != null ? el('div',{},text('strong',e.original_quantity+' '+e.original_unit),text('p',liters(e.volume_ml))) : el('div',{},text('span',liters(e.volume_ml)),text('p','Legacy / original unit unknown')),e.note,controls];
   });
-  return [text('h2','Inventory'),text('p','Counts are physical baselines. Enter distribution only if it is not recorded in the POS.'),
+  return [text('h2','Inventory'),inventoryVisuals(data.stocks,events,beers,forecastData.forecasts??[]),text('p','Counts are physical baselines. Enter distribution only if it is not recorded in the POS.'),
     table(['Beer','Stock','Volume','Sixtel equivalents','Counted at'],data.stocks.map(s=>[s.name,s.stock_type,liters(s.volume_ml),s.stock_type==='draft'&&s.volume_ml!=null?(s.volume_ml/s.keg_ml).toFixed(2):null,s.counted_at])),
     data.unmapped_variants.length ? el('section',{className:'warning'},
       text('p','Unmapped products (POS names; IDs shown only when catalog names are unavailable):'),
