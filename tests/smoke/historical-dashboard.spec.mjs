@@ -100,7 +100,15 @@ test('historical dashboard displays actual imported volumes and comparable month
   await expect(stacks.getByRole('heading',{name:'2026-03 · partial'})).toBeVisible();
   await expect(stacks.locator('[title="Distribution cans: 0.35 L"]')).toHaveCount(1);
   await expect(comparison.locator('meter')).toHaveCount(4);
-  await expect(heatmap.getByText('Partial / unverified: 5.36 L',{exact:true})).toBeVisible();
+  await expect(heatmap.locator('.seasonal-mtd')).toContainText('5.36 L');
+  await expect(heatmap.locator('.seasonal-mtd')).toContainText('Month to date');
+  const annual=page.locator('.annual-observed');
+  const annual2026=annual.getByRole('row').filter({has:page.getByRole('cell',{name:'2026',exact:true})});
+  await expect(annual2026.getByRole('cell').nth(4)).toHaveText('5.36 L');
+  await expect(annual2026.getByRole('cell').last()).toHaveText('15.36 L');
+  await expect(page.getByText('Latest POS receipt date: 2026-03-05')).toBeVisible();
+  await page.getByRole('button',{name:'Review and verify POS months'}).click();
+  await expect(page.getByLabel('POS month to review')).toBeFocused();
   await expect(page.getByRole('heading',{name:'POS receipt diagnostics'})).toBeVisible();
   await expect(page.locator('table').filter({has:page.getByRole('columnheader',{name:'YoY total'})}).getByText('Not comparable',{exact:true})).toHaveCount(4);
   await expect(ytd.getByRole('row').filter({has:page.getByRole('cell',{name:'2026',exact:true})})).toContainText('No comparable period');

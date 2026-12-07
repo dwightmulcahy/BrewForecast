@@ -134,3 +134,19 @@ dialog.about .about-brand h2 { margin:0; font-size:24px; }
 
 .schedule-axis { position:relative; height:28px; margin-block:8px; border-bottom:1px solid var(--accent); }
 .schedule-axis span { position:absolute; font-size:11px; white-space:nowrap; }
+
+/* Historical sales: compact cells and explicit coverage status. */
+.seasonal-complete { --seasonal-color:#25956b; }
+.seasonal-unverified { --seasonal-color:#ca8a04; }
+.seasonal-mtd { --seasonal-color:#3b82f6; }
+.seasonal-heatmap table { table-layout:fixed; min-width:760px; }
+.seasonal-heatmap th,.seasonal-heatmap td { padding:4px; text-align:center; white-space:normal; }
+.seasonal-heatmap th:first-child { width:54px; }
+.seasonal-cell { display:flex; flex-direction:column; justify-content:center; min-height:48px; padding:4px 1px; border-radius:5px; font-size:clamp(.68rem,1vw,.85rem); font-variant-numeric:tabular-nums; }
+.seasonal-cell small { font-size:.65rem; }
+.seasonal-legend { display:flex; flex-wrap:wrap; gap:8px; font-size:.8rem; }
+.seasonal-legend span { padding:3px 8px; border-radius:4px; background:color-mix(in srgb,var(--seasonal-color,var(--line)) 25%,transparent); }
+.annual-sales-row { display:grid; grid-template-columns:3rem minmax(0,1fr) minmax(6rem,auto); align-items:center; gap:10px; margin:8px 0; font-variant-numeric:tabular-nums; }
+.annual-sales-track { display:flex; height:20px; background:var(--bg); border-radius:4px; overflow:hidden; }
+.annual-sales-track span { background:var(--seasonal-color); }
+.verification-months { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin-bottom:12px; }
