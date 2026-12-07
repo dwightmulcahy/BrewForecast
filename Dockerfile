@@ -2,7 +2,7 @@
 # Empty unless compose.yaml supplies the checkout's .git as the "git" build context
 FROM scratch AS git
 
-FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS build
+FROM node:26.14.0-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS build
 # Set by the release workflow (tag without "v", commit, owner/repo); empty = "dev" build
 ARG APP_VERSION=
 ARG GIT_SHA=
@@ -14,7 +14,7 @@ RUN --mount=type=bind,from=git,target=/git \
     APP_VERSION="${APP_VERSION}" GIT_SHA="${GIT_SHA}" REPOSITORY="${REPOSITORY}" GIT_DIR=/git \
     node scripts/build.mjs web
 
-FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
+FROM node:26.14.0-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f
 ENV PORT=8080 BREWFORECAST_DB=/data/brewforecast.sqlite3 BREWFORECAST_PUBLIC=/app/public BREWFORECAST_REQUIRE_AUTH=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /app
 COPY --from=build /app/dist/web ./public
