@@ -230,10 +230,44 @@ async function overview() {
     ['Last successful POS sync',formatTimestamp(history.last_successful_sync),forecast.stale_sales?'Stale or missing receipt watermark':'Receipt watermark current; completeness not implied'],
     ['POS worker status',sync?(sync.consecutive_failures?'Failures: '+sync.consecutive_failures:'No recorded consecutive failures'):'Unavailable',worker.state||'Unknown']
   ];
-  return [text('h2','Brewery overview'),text('p','As of '+forecast.as_of+' · Costa Rica calendar. Volumes in liters; sales and physical inventory are independent.'),
-    el('div',{className:'cards'},...cards.map(([label,value,detail])=>el('article',{className:'forecast-card'},text('h3',label),el('strong',{textContent:value}),text('p',detail)))),
-    manualSyncControl(worker),text('h3','Urgent stock projections'),due.length?table(['Beer','Stock type','Stockout','Supply by','Confidence'],due.map(r=>[r.name,r.stock_type,r.stockout_date,r.brew_date,r.provisional?'Provisional':'History may be partial'])):text('p','No urgent modeled stock types; insufficient history does not imply adequate stock.'),
-    text('p',forecast.unmapped_variants.length+' unmapped POS variants · '+forecast.invalid_receipt_count+' invalid receipts')];
+  const kpis=el('div',{className:'command-kpis'},...cards.map(([label,value,detail])=>el('article',{className:'command-kpi'},text('h3',label),el('strong',{textContent:value}),text('p',detail))));
+  const priorities=el('section',{className:'command-panel command-priorities'},text('h3','Supply priorities'),
+    ...(due.length?due.map(r=>el('article',{className:'priority-row'},el('div',{},text('strong',r.name+' · '+r.stock_type),text('p','Projected stockout: '+(r.stockout_date??'Unavailable')+' · Supply by: '+(r.brew_date??'Unavailable')),text('p',r.provisional?'Provisional':'History may be partial')),text('span',r.supply_type==='purchased'?'Order now':'Brew now'))):[text('p','No urgent modeled stock types; insufficient history does not imply adequate stock.')]),
+    el('details',{},text('summary','Supply details'),table(['Beer','Stock type','Stockout','Supply by','Confidence'],due.map(r=>[r.name,r.stock_type,r.stockout_date,r.brew_date,r.provisional?'Provisional':'History may be partial']))));
+  const rows=history.rows.filter(r=>r.month<currentMonth&&r.status==='complete'&&Number.isFinite(r.total_ml)).slice(-12);
+  const sales=el('section',{className:'command-panel'},text('h3','Monthly sales trend'),text('p','Complete reported months only; current partial month excluded.'),
+    ...(rows.length?[forecastGraph([{label:'Observed monthly volume',points:rows.map(r=>({date:r.month,value:r.total_ml/1000}))}],'L',Math.max(1,Math.round((Date.parse(rows.at(-1).month)-Date.parse(rows[0].month))/86400000)+1))]:[text('p','No complete monthly sales history.')]));
+  return [text('h2','Brewery overview'),text('p','As of '+forecast.as_of+' · Costa Rica calendar. Volumes in liters; sales and physical inventory are independent.'),kpis,priorities,
+    beerCommandCards(forecast.forecasts),sales,
+    el('details',{className:'command-panel',open:true},text('summary','POS synchronization and diagnostics'),manualSyncControl(worker),
+      text('p',forecast.unmapped_variants.length+' unmapped POS variants · '+forecast.invalid_receipt_count+' invalid receipts'))];
+}
+
+function beerCommandCards(rows) {
+  const ordered=[...rows].sort((a,b)=>Number(b.status==='brew_now')-Number(a.status==='brew_now')||(a.stockout_date??'9999').localeCompare(b.stockout_date??'9999'));
+  const chart=el('section',{className:'command-panel command-selected'});
+  const buttons=[];
+  const select=(f,index)=>{
+    buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
+    chart.replaceChildren(text('h3',f.name+' · Depletion forecast'),depletionChart(f));
+  };
+  ordered.forEach((f,index)=>{
+    const draft=f.stock_type==='draft';
+    const divisor=draft?f.keg_ml:f.can_ml;
+    const quantity=f.stock_ml==null?'Not counted':Number.isFinite(divisor)&&divisor>0?(f.stock_ml/divisor).toFixed(draft?1:0)+(draft?' sixtels':' cans equivalent'):liters(f.stock_ml);
+    const state=f.stock_ml==null?'unknown':f.stock_ml<0||f.status==='brew_now'?'critical':f.provisional||!Number.isFinite(f.days_remaining)?'unknown':'modeled';
+    const days=Number.isFinite(f.days_remaining)?f.days_remaining+' days':'Days unavailable';
+    const label=f.shared_keg_inventory?'Shared draft / on-demand cans':draft?'Draft':'Packaged cans';
+    const graphic=el('span',{className:'command-keg',ariaHidden:'true'},el('span',{className:'command-keg-symbol',textContent:draft?'▤':'▥'}));
+    const button=el('button',{type:'button',className:'command-beer '+state,ariaPressed:'false',ariaLabel:'Select '+f.name+' '+label},
+      graphic,el('span',{className:'command-beer-copy'},text('strong',f.name),text('small',label),text('b',quantity),text('small',days),
+        text('small',f.supply_type==='purchased'?'Purchased beer':'House production'),text('small',f.provisional?'Provisional forecast':(f.status??'unavailable').replaceAll('_',' '))));
+    button.addEventListener('click',()=>select(f,index));
+    buttons.push(button);
+  });
+  if(ordered.length)select(ordered[0],0);
+  return el('section',{className:'command-section'},text('h3','Beer inventory & depletion'),text('p','Select a physical stock pool to inspect the forecast. Keg icons identify stock format, not tank fill percentage.'),
+    ...(buttons.length?[el('div',{className:'command-beers'},...buttons),chart]:[text('p','No beer stock pools available.')]));
 }
 
 function forecastGraph(series, unit, horizon) {
