@@ -76,6 +76,8 @@ def pos_monthly_observations(db, *, now=None, requested_month=None):
     if requested_month is not None:
         months[requested_month]
     rows = []
+    first_observed = min((month for month, bucket in months.items()
+                          if bucket["first_receipt_day"]), default=None)
     for month, bucket in sorted(months.items()):
         sizes = effective_packaging(db, month)
         result = {"month": month.isoformat(), "source": "pos",
@@ -97,14 +99,40 @@ def pos_monthly_observations(db, *, now=None, requested_month=None):
         # A late receipt or mapping correction must not silently preserve approval.
         result["fingerprint"] = sha256(json.dumps({"summary": result, "receipts": bucket["receipt_hashes"]}, sort_keys=True).encode()).hexdigest()
         approval = verified.get(result["month"])
-        if (approval and approval["fingerprint"] == result["fingerprint"]
-                and sync_covers_month(watermark[0] if watermark else None, month) and not invalid_receipts and not result["unmapped_lines"]
-                and not result["invalid_lines"] and month < today.replace(day=1)):
+        blockers = []
+        if month >= today.replace(day=1):
+            blockers.append("month_in_progress")
+        if not sync_covers_month(watermark[0] if watermark else None, month):
+            blockers.append("sync_before_month_end")
+        if invalid_receipts:
+            blockers.append("invalid_receipts")
+        if result["unmapped_lines"]:
+            blockers.append("unmapped_lines")
+        if result["invalid_lines"]:
+            blockers.append("invalid_lines")
+        # A first observed month beginning late may be a partial initial import.
+        # Never infer zero sales for a month without receipt evidence.
+        auto_blockers = list(blockers)
+        if not bucket["first_receipt_day"]:
+            auto_blockers.append("no_receipt_evidence")
+        elif month == first_observed and bucket["first_receipt_day"] != month.isoformat():
+            auto_blockers.append("initial_month_coverage_unknown")
+        nonnegative = all(result[k] >= 0 for k in
+                          ("taproom_ml", "distribution_keg_ml", "distribution_can_ml"))
+        result["reconciliation_blockers"] = auto_blockers
+        result["verification_blockers"] = blockers
+        result["confidence"] = "observed"
+        if not auto_blockers:
+            result["status"] = "reconciled"
+            result["confidence"] = "reconciled"
+            result["eligible_for_seasonality"] = nonnegative
+        if approval and approval["fingerprint"] == result["fingerprint"] and not blockers:
             result["status"] = "complete"
+            result["confidence"] = ("independently_verified" if "External report: " in approval["note"]
+                                    else "manually_attested")
             result["confirmed_zero"] = all(result[k] == 0 for k in
                 ("taproom_ml", "distribution_keg_ml", "distribution_can_ml"))
-            result["eligible_for_seasonality"] = all(result[k] >= 0 for k in
-                ("taproom_ml", "distribution_keg_ml", "distribution_can_ml"))
+            result["eligible_for_seasonality"] = nonnegative
             result["verified_at"] = approval["verified_at"]
             result["verification_note"] = approval["note"]
         rows.append(result)
@@ -127,6 +155,7 @@ def sync_covers_month(watermark, month):
 def reconcile_months(csv_rows, pos_rows):
     """Prefer imported completed totals over unverified POS observations."""
     by_month = {r["month"]: {**r, "source": "csv", "status": "complete",
+                             "confidence": "imported",
                              "eligible_for_seasonality": True} for r in csv_rows}
     for row in pos_rows:
         month = row["month"]
@@ -138,11 +167,8 @@ def reconcile_months(csv_rows, pos_rows):
 
 
 def eligible_monthly_rows(db, *, now=None):
-    """CSV takes precedence; only explicitly verified nonnegative POS months qualify."""
+    """Use imported, reconciled or manually verified nonnegative months."""
     imported = [dict(row) for row in db.execute("SELECT * FROM monthly_sales ORDER BY month")]
-    # Avoid scanning the receipt history when no POS months have been approved.
-    if not db.execute("SELECT 1 FROM pos_month_verification LIMIT 1").fetchone():
-        return imported
     observations = pos_monthly_observations(db, now=now)["rows"]
     return [row for row in reconcile_months(imported, observations)
             if row["eligible_for_seasonality"]]

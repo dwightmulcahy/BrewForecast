@@ -113,6 +113,7 @@ def test_receipt_evidence_changes_even_if_totals_match(tmp_path):
         assert changed["total_ml"] == original["total_ml"] == 0
         assert changed["fingerprint"] != original["fingerprint"]
         assert changed["status"] == "unverified"
+        assert changed["confidence"] == "observed"
 
 
 def test_verified_months_feed_seasonality_without_overlap(tmp_path):
@@ -132,13 +133,13 @@ def test_verified_months_feed_seasonality_without_overlap(tmp_path):
                 data = {"receipt_date": key+"T12:00:00Z", "receipt_type": "SALE",
                         "line_items": [{"variant_id": "draft", "quantity": month}]}
                 db.execute("INSERT INTO pos_records VALUES ('receipts',?,?,?)", (key,key,json.dumps(data)))
-        assert eligible_monthly_rows(db) == []
+        assert len(eligible_monthly_rows(db)) == 24
         observations = pos_monthly_observations(db)["rows"]
         for row in observations[:-1]:
             db.execute("INSERT INTO pos_month_verification VALUES (?,?,?,?)",
                        (row["month"],row["fingerprint"],"2025-02-02","External report checked"))
-        assert len(eligible_monthly_rows(db)) == 23
-        assert historical_profiles(db,date(2025,1,1))["taproom"]["factors"] is None
+        assert len(eligible_monthly_rows(db)) == 24
+        assert historical_profiles(db,date(2025,1,1))["taproom"]["factors"] is not None
         last = observations[-1]
         db.execute("INSERT INTO pos_month_verification VALUES (?,?,?,?)",
                    (last["month"],last["fingerprint"],"2025-02-02","External report checked"))
@@ -150,4 +151,32 @@ def test_verified_months_feed_seasonality_without_overlap(tmp_path):
         assert rows[0]["source"] == "csv"
         assert historical_backtest(db,date(2025,1,1))["taproom"]["models"] is None
         db.execute("DELETE FROM pos_month_verification WHERE month='2024-12-01'")
-        assert historical_profiles(db,date(2025,1,1))["taproom"]["factors"] is None
+        assert historical_profiles(db,date(2025,1,1))["taproom"]["factors"] is not None
+
+
+def test_auto_reconcile_and_blockers(tmp_path):
+    path = tmp_path / "db"
+    initialize(path)
+    now = datetime(2026, 12, 7, tzinfo=timezone.utc)
+    with connection(path) as db:
+        db.execute("INSERT INTO product_mappings(variant_id,channel,serving_ml) VALUES ('food','ignored',0)")
+        db.execute("INSERT INTO sync_state VALUES ('receipts','2026-12-06T12:00:00Z')")
+        for key, day, variant in [("a","2026-08-10","food"),("b","2026-09-02","food"),
+                                  ("c","2026-10-02","unknown"),("d","2026-12-01","food")]:
+            data = {"receipt_date":day+"T12:00:00Z","receipt_type":"SALE",
+                    "line_items":[{"variant_id":variant,"quantity":1}]}
+            db.execute("INSERT INTO pos_records VALUES ('receipts',?,?,?)",(key,day,json.dumps(data)))
+        rows = {r["month"]:r for r in pos_monthly_observations(db,now=now)["rows"]}
+        assert rows["2026-08-01"]["reconciliation_blockers"] == ["initial_month_coverage_unknown"]
+        assert rows["2026-09-01"]["status"] == "reconciled"
+        assert rows["2026-09-01"]["eligible_for_seasonality"]
+        assert rows["2026-09-01"]["confidence"] == "reconciled"
+        assert "confirmed_zero" not in rows["2026-09-01"]
+        assert rows["2026-10-01"]["reconciliation_blockers"] == ["unmapped_lines"]
+        assert "2026-11-01" not in rows
+        assert rows["2026-12-01"]["status"] == "partial"
+        assert not rows["2026-12-01"]["eligible_for_seasonality"]
+        db.execute("INSERT INTO product_mappings(variant_id,channel,serving_ml) VALUES ('unknown','ignored',0)")
+        rows = {r["month"]:r for r in pos_monthly_observations(db,now=now)["rows"]}
+        assert rows["2026-10-01"]["status"] == "reconciled"
+        assert db.execute("SELECT COUNT(*) FROM pos_month_verification").fetchone()[0] == 0

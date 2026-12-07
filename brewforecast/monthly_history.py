@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from brewforecast.db import connection
-from brewforecast.pos_monthly_history import pos_monthly_observations, reconcile_months, sync_covers_month
+from brewforecast.pos_monthly_history import pos_monthly_observations, reconcile_months
 from brewforecast.monthly_csv import CsvPreview, parse_monthly_csv
 from brewforecast.packaging import effective_packaging
 from brewforecast.historical_seasonality import historical_profiles
@@ -89,9 +89,7 @@ def review_month(db, month):
         raise HTTPException(422, "Only completed calendar months can be verified")
     pos = pos_monthly_observations(db, requested_month=month)
     row = next(r for r in pos["rows"] if r["month"] == month.isoformat())
-    eligible = (sync_covers_month(pos["last_successful_sync"], month)
-                and not pos["invalid_receipts"] and not row["invalid_lines"]
-                and not row["unmapped_lines"])
+    eligible = not row["verification_blockers"]
     return {**row, "can_verify": bool(eligible),
             "last_successful_sync": pos["last_successful_sync"]}
 
