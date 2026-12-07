@@ -97,3 +97,28 @@ dialog.about .about-brand h2 { margin:0; font-size:24px; }
 .about-description { margin:0 0 18px; font-size:14px; }
 @media(max-width:900px) { #navigation { order:5; flex-basis:100%; border-top:1px solid var(--line); padding-top:8px; } .topbar .theme-picker { margin-inline-start:auto; } }
 @media(max-width:480px) { .header-nav button,.nav-group summary { padding:9px 7px; } .nav-group:nth-last-child(-n+3) .nav-options { left:auto; right:0; } .brand img { width:30px; height:30px; } .topbar h1 { font-size:18px; } }
+
+/* Visual command center: semantic status, independent of theme. */
+.command-kpis,.command-beers { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:12px; margin:12px 0; }
+.command-kpi,.command-panel,.command-beer { background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:12px; padding:16px; min-width:0; overflow-wrap:anywhere; }
+.command-panel { margin:16px 0; }
+.command-kpi h3 { font-size:.8rem; color:var(--muted); text-transform:uppercase; margin:0 0 8px; }
+.command-kpi strong { font-size:1.65rem; font-weight:750; letter-spacing:-.04em; }
+.command-kpi p,.command-panel p,.command-section p { color:var(--muted); font-size:.88rem; margin:6px 0; }
+.command-panel h3,.command-section h3 { margin:0 0 10px; }
+.command-priorities { border-inline-start:4px solid var(--warning); }
+.priority-row { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:12px 0; border-bottom:1px solid var(--line); }
+.priority-row > span { color:var(--warning); font-weight:750; }
+.command-beer { display:flex; text-align:left; gap:12px; align-items:center; font:inherit; cursor:pointer; border-inline-start:4px solid var(--accent); min-height:120px; }
+.command-beer[aria-pressed=true] { outline:2px solid var(--accent); outline-offset:1px; }
+.command-beer.critical { border-inline-start-color:var(--warning); }
+.command-beer.unknown { border-inline-start-color:var(--muted); }
+.command-beer-copy { display:flex; flex-direction:column; min-width:0; }
+.command-beer-copy b { font-size:1.3rem; }
+.command-beer-copy small { color:var(--muted); }
+.command-keg { flex:0 0 34px; border:2px solid currentColor; border-radius:8px; height:58px; display:grid; place-items:center; color:var(--accent); }
+.command-beer.critical .command-keg { color:var(--warning); }
+.command-beer.unknown .command-keg { color:var(--muted); }
+.command-keg-symbol { font-size:1.5rem; }
+.command-selected svg { max-height:310px; }
+@media(max-width:480px) { .command-kpis,.command-beers { grid-template-columns:minmax(0,1fr); } .command-panel { padding:12px; } }
