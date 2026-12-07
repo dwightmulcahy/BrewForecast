@@ -64,6 +64,12 @@ test('historical dashboard displays actual imported volumes and comparable month
   empty=false;
   await page.getByRole('button',{name:'Refresh',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Comparable year-to-date sales'})).toBeVisible();
+  const heatmap=page.locator('.seasonal-heatmap');
+  await expect(heatmap.getByRole('heading',{name:'Seasonal sales heatmap'})).toBeVisible();
+  const year2025=heatmap.getByRole('row').filter({has:heatmap.getByRole('cell',{name:'2025',exact:true})});
+  await expect(year2025.getByRole('cell').nth(1)).toHaveText('30.00 L');
+  await expect(year2025.getByRole('cell').nth(2)).toHaveText('0.00 L');
+  await expect(year2025.getByRole('cell').nth(3)).toHaveText('Missing');
   const ytd = page.locator('table').filter({has:page.getByRole('columnheader',{name:'YTD change'})});
   await expect(ytd.getByRole('row').filter({has:page.getByRole('cell',{name:'2025',exact:true})})).toContainText('50.0%');
   await expect(ytd.getByRole('row').filter({has:page.getByRole('cell',{name:'2026',exact:true})})).toContainText('No comparable period');
@@ -82,6 +88,7 @@ test('historical dashboard displays actual imported volumes and comparable month
   await expect(page.getByText('2026-03-01 to 2026-03-05',{exact:true})).toBeVisible();
   await expect(page.getByText('Last successful POS sync: Mar 5, 2026, 6:00:00 AM')).toBeVisible();
   await expect(page.getByText('Invalid POS receipts: 1')).toBeVisible();
+  await expect(heatmap.getByText('Partial / unverified: 5.36 L',{exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'POS receipt diagnostics'})).toBeVisible();
   await expect(page.locator('table').filter({has:page.getByRole('columnheader',{name:'YoY total'})}).getByText('Not comparable',{exact:true})).toHaveCount(4);
   await expect(ytd.getByRole('row').filter({has:page.getByRole('cell',{name:'2026',exact:true})})).toContainText('No comparable period');
