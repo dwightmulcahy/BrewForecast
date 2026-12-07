@@ -1432,13 +1432,25 @@ async function operationalLogs() {
     el('div',{className:'editor'},el('div',{className:'fields'},source,severity,live),refresh,older,exportButton),notice,output];
 }
 
-const views = {Overview:overview,'POS monitor':posMonitor,'Logs':operationalLogs,Forecasts:forecasts,Inventory:inventory,Beers:beers,'POS mappings':mappings,Production:production,'Historical import':historicalImport,'Historical sales':historicalDashboard};
+function settingsWorkspace() {
+  const groups=[
+    ['Brewery configuration',[['Beers','Beer configuration','Manage house and purchased beers, serving formats, lead times and inventory policies.']]],
+    ['Point of sale',[['POS mappings','Product mappings','Map Loyverse variants to beer or exclude non-beer products.'],['POS monitor','POS synchronization','Inspect worker health and receipt synchronization.']]],
+    ['Data and diagnostics',[['Historical import','Historical sales import','Preview and import monthly sales records.'],['Logs','Operational logs','Review synchronization and application diagnostics.']]]
+  ];
+  return [text('h2','Brewery settings'),text('p','Configure the brewery and manage its data. Changes are saved only in the individual settings forms.'),
+    ...groups.map(([heading,items])=>el('section',{className:'command-section'},text('h3',heading),
+      el('div',{className:'settings-grid'},...items.map(([view,label,description])=>el('article',{className:'command-panel settings-card'},
+        text('h4',label),text('p',description),el('button',{type:'button',className:'primary',textContent:'Open '+label,onclick:()=>render(view)}))))))];
+}
+
+const views = {Overview:overview,Settings:settingsWorkspace,'POS monitor':posMonitor,'Logs':operationalLogs,Forecasts:forecasts,Inventory:inventory,Beers:beers,'POS mappings':mappings,Production:production,'Historical import':historicalImport,'Historical sales':historicalDashboard};
 const nav = el('nav',{className:'header-nav',ariaLabel:'Brewery operations'});
 const groups = [
   ['Beers & Inventory',['Inventory','Forecasts']],
   ['Production',['Production']],
   ['Analytics',['Historical sales']],
-  ['Settings',['Beers','POS mappings','POS monitor','Historical import','Logs']]
+  ['Settings',['Settings','Beers','POS mappings','POS monitor','Historical import','Logs']]
 ];
 const viewButton = name => el('button',{type:'button',className:'nav-view',textContent:name==='Overview'?'Dashboard':name,onclick:()=>{
   for(const group of nav.querySelectorAll('details')) group.open=false;
