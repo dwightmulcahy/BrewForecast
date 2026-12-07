@@ -52,6 +52,7 @@ test('dashboard coverage across operational workflows', async ({page}) => {
   await page.route('**/changelog.json',route=>route.fulfill({json:{current:'1.2.0',repository:'dwightmulcahy/BrewForecast',releases:[{version:'1.2.0',date:'2026-12-04',sections:[{type:'breaking',title:'Changes',items:[{text:'Example <change> (#21)'}]}],internal:2},{version:'1.1.0',sections:[],internal:1}]}}));
   await page.addInitScript(()=>localStorage.setItem('brewforecast.seenVersion','1.2.0'));
   await page.goto('/');
+  await openView(page,'Forecasts');
   await expect(page.getByText('Conditional stockout with scheduled supply: 2027-01-10')).toBeVisible();
   await expect(page.getByText('Annual and weekday pattern (calendar-day projection)')).toBeVisible();
   await expect(page.getByText('Historical completeness is unverified.')).toBeVisible();

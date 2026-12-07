@@ -29,7 +29,7 @@ const text = (tag, value) => el(tag, { textContent: String(value ?? '—') });
 const liters = value => value == null ? 'Not counted' : (value / 1000).toFixed(2) + ' L';
 const status = el('p', { role: 'status', className: 'notice' });
 const panel = el('section', { className: 'workspace' });
-let current = 'Forecasts';
+let current = 'Overview';
 let generation = 0;
 
 async function api(path, method = 'GET', body) {

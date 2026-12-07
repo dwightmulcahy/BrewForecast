@@ -10,12 +10,18 @@ test('command center selects physical stock pools and preserves unknown data',as
     if(path.endsWith('/forecasts'))return route.fulfill({json:{as_of:'2026-12-07',forecasts:[draft,purchased,unknown],unmapped_variants:[],invalid_receipt_count:0}});
     if(path.endsWith('/inventory'))return route.fulfill({json:{stocks:[]}});
     if(path.endsWith('/batches'))return route.fulfill({json:[]});
-    if(path.endsWith('/unified'))return route.fulfill({json:{rows:[]}});
+    if(path.endsWith('/unified'))return route.fulfill({json:{rows:[{month:'2026-10-01',status:'complete',source:'historical',total_ml:120000},{month:'2026-11-01',status:'complete',source:'POS',total_ml:150000},{month:'2026-12-01',status:'partial',source:'POS',total_ml:9000}]}});
     if(path.endsWith('/worker/status'))return route.fulfill({json:{state:'unavailable',jobs:{}}});
     return route.fulfill({json:{}});
   });
   await page.goto('/');
-  await page.getByRole('button',{name:'Overview',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Brewery overview',exact:true})).toBeVisible();
+  const trend=page.locator('section.command-panel').filter({has:page.getByRole('heading',{name:'Monthly sales trend',exact:true})});
+  await trend.getByText('Chart data table',{exact:true}).click();
+  await expect(trend.getByRole('cell',{name:'120.00',exact:true})).toBeVisible();
+  await expect(trend.getByRole('cell',{name:'150.00',exact:true})).toBeVisible();
+  await expect(trend.getByRole('cell',{name:'2026-12-01',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Overview',exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(page.getByRole('button',{name:'Select Demo IPA Shared draft / on-demand cans'})).toHaveAttribute('aria-pressed','true');
   await expect(page.getByText('2.0 sixtels',{exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Demo IPA · Depletion forecast'})).toBeVisible();
@@ -26,8 +32,13 @@ test('command center selects physical stock pools and preserves unknown data',as
   await page.getByRole('button',{name:'Select Demo stout Draft'}).click();
   await expect(page.getByRole('heading',{name:'Demo stout · Depletion forecast'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Select Demo stout Draft'})).toContainText('Days unavailable');
-  await page.setViewportSize({width:390,height:844});
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+  for(const width of [320,390]) {
+    await page.setViewportSize({width,height:844});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy();
+  }
+  await page.reload();
+  await expect(page.getByRole('heading',{name:'Brewery overview',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Select Demo IPA Shared draft / on-demand cans'})).toHaveAttribute('aria-pressed','true');
   const coverage=await page.coverage.stopJSCoverage();
   await mkdir('frontend-coverage',{recursive:true});
   await writeFile('frontend-coverage/command-center.json',JSON.stringify(coverage));

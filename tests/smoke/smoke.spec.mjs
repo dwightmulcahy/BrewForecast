@@ -61,6 +61,8 @@ test('about endpoint reports when the server started', async ({ request }) => {
 
 test('operations dashboard supports beer setup and physical stock counts', async ({ page }) => {
   await page.goto('/');
+  await expect(page.getByRole('heading', {name:'Brewery overview'})).toBeVisible();
+  await openView(page,'Forecasts');
   await expect(page.getByRole('heading', {name:'Demand forecasts'})).toBeVisible();
   await openView(page,'Beers');
   const editor = page.locator('form').first();
