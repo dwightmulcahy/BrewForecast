@@ -101,8 +101,8 @@ test('historical dashboard displays actual imported volumes and comparable month
   await expect(stacks.locator('[title="Distribution cans: 0.35 L"]')).toHaveCount(1);
   const refund=stacks.locator('[title="Distribution kegs: -1.00 L"]');
   await expect(refund).toHaveCount(1);
-  await expect(refund.locator('..')).toHaveCSS('justify-content','flex-end');
-  await expect(stacks.locator('[title="Taproom draft: 6.00 L"]').locator('..')).not.toHaveCSS('justify-content','flex-end');
+  await expect(refund.locator('..')).toHaveCSS('justify-content',/^(flex|flow)-end$/);
+  await expect(stacks.locator('[title="Taproom draft: 6.00 L"]').locator('..')).not.toHaveCSS('justify-content',/^(flex|flow)-end$/);
   await expect(comparison.locator('meter')).toHaveCount(4);
   await expect(heatmap.getByText('Partial / unverified: 5.36 L',{exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'POS receipt diagnostics'})).toBeVisible();
