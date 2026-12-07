@@ -70,6 +70,10 @@ test('historical dashboard displays actual imported volumes and comparable month
   await expect(year2025.getByRole('cell').nth(1)).toHaveText('30.00 L');
   await expect(year2025.getByRole('cell').nth(2)).toHaveText('0.00 L');
   await expect(year2025.getByRole('cell').nth(3)).toHaveText('Missing');
+  const stacks=page.locator('.channel-stacks');
+  await expect(stacks.getByRole('heading',{name:'2025-02 · complete'})).toBeVisible();
+  await expect(stacks.locator('[title="Taproom draft: 20.00 L"]')).toHaveCount(1);
+  await expect(stacks.locator('[title="Distribution cans: 0.00 L"]')).toHaveCount(0);
   const ytd = page.locator('table').filter({has:page.getByRole('columnheader',{name:'YTD change'})});
   await expect(ytd.getByRole('row').filter({has:page.getByRole('cell',{name:'2025',exact:true})})).toContainText('50.0%');
   await expect(ytd.getByRole('row').filter({has:page.getByRole('cell',{name:'2026',exact:true})})).toContainText('No comparable period');
@@ -88,6 +92,8 @@ test('historical dashboard displays actual imported volumes and comparable month
   await expect(page.getByText('2026-03-01 to 2026-03-05',{exact:true})).toBeVisible();
   await expect(page.getByText('Last successful POS sync: Mar 5, 2026, 6:00:00 AM')).toBeVisible();
   await expect(page.getByText('Invalid POS receipts: 1')).toBeVisible();
+  await expect(stacks.getByRole('heading',{name:'2026-03 · partial'})).toBeVisible();
+  await expect(stacks.locator('[title="Distribution cans: 0.35 L"]')).toHaveCount(1);
   await expect(heatmap.getByText('Partial / unverified: 5.36 L',{exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'POS receipt diagnostics'})).toBeVisible();
   await expect(page.locator('table').filter({has:page.getByRole('columnheader',{name:'YoY total'})}).getByText('Not comparable',{exact:true})).toHaveCount(4);
