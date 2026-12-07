@@ -21,7 +21,7 @@ test('command center selects physical stock pools and preserves unknown data',as
   await expect(trend.getByRole('cell',{name:'120.00',exact:true})).toBeVisible();
   await expect(trend.getByRole('cell',{name:'150.00',exact:true})).toBeVisible();
   await expect(trend.getByRole('cell',{name:'2026-12-01',exact:true})).toHaveCount(0);
-  await expect(page.getByRole('button',{name:'Overview',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(page.getByRole('button',{name:'Dashboard',exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(page.getByRole('button',{name:'Select Demo IPA Shared draft / on-demand cans'})).toHaveAttribute('aria-pressed','true');
   await expect(page.getByText('2.0 sixtels',{exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Demo IPA · Depletion forecast'})).toBeVisible();

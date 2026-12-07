@@ -16,7 +16,7 @@ test('overview distinguishes recorded volumes from missing data', async ({page})
     return route.fulfill({json:{}});
   });
   await page.goto('/');
-  await page.getByRole('button',{name:'Overview',exact:true}).click();
+  await page.getByRole('button',{name:'Dashboard',exact:true}).click();
   await expect(page.getByText('No observations',{exact:true})).toBeVisible();
   await expect(page.getByText('Not counted',{exact:true})).toHaveCount(2);
   await expect(page.getByText('No urgent modeled stock types; insufficient history does not imply adequate stock.')).toBeVisible();

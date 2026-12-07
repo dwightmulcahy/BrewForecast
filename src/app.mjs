@@ -1096,18 +1096,18 @@ async function operationalLogs() {
 const views = {Overview:overview,'POS monitor':posMonitor,'Logs':operationalLogs,Forecasts:forecasts,Inventory:inventory,Beers:beers,'POS mappings':mappings,Production:production,'Historical import':historicalImport,'Historical sales':historicalDashboard};
 const nav = el('nav',{className:'header-nav',ariaLabel:'Brewery operations'});
 const groups = [
-  ['Planning',['Forecasts','Production']],
-  ['Stock',['Inventory','Beers']],
-  ['Sales',['Historical sales','Historical import']],
-  ['POS',['POS monitor','POS mappings']],
-  ['System',['Logs']]
+  ['Beers & Inventory',['Inventory','Forecasts']],
+  ['Production',['Production']],
+  ['Analytics',['Historical sales']],
+  ['Settings',['Beers','POS mappings','POS monitor','Historical import','Logs']]
 ];
-const viewButton = name => el('button',{type:'button',className:'nav-view',textContent:name,onclick:()=>{
+const viewButton = name => el('button',{type:'button',className:'nav-view',textContent:name==='Overview'?'Dashboard':name,onclick:()=>{
   for(const group of nav.querySelectorAll('details')) group.open=false;
   render(name);
 }});
 nav.append(viewButton('Overview'));
 for(const [label,names] of groups){
+  if(names.length===1 && label===names[0]) { nav.append(viewButton(names[0])); continue; }
   const menu=el('details',{className:'nav-group'});
   const summary=text('summary',label);
   menu.append(summary,el('div',{className:'nav-options'},...names.map(viewButton)));
@@ -1129,7 +1129,7 @@ nav.addEventListener('keydown',event=>{
 async function render(name, keepStatus = false) {
   current = name;
   const token = ++generation;
-  for (const button of nav.querySelectorAll('.nav-view')) button.setAttribute('aria-pressed',String(button.textContent===name));
+  for (const button of nav.querySelectorAll('.nav-view')) button.setAttribute('aria-pressed',String(button.textContent===(name==='Overview'?'Dashboard':name)));
   for (const group of nav.querySelectorAll('details')) group.classList.toggle('active',Boolean(group.querySelector('[aria-pressed="true"]')));
   panel.replaceChildren(text('p','Loading…'));
   if (!keepStatus) status.textContent = '';
