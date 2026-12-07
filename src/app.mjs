@@ -26,7 +26,21 @@ const el = (tag, props = {}, ...children) => {
   return node;
 };
 const text = (tag, value) => el(tag, { textContent: String(value ?? '—') });
-const liters = value => value == null ? 'Not counted' : (value / 1000).toFixed(2) + ' L';
+const volumeUnits={l:{factor:1000,label:'L',name:'Liters'},bbl:{factor:117347.765,label:'bbl',name:'US beer barrels'},sixtel:{factor:19557.9608333333,label:'sixtels',name:'Sixtel equivalents'}};
+let volumeUnit='l';
+try {const saved=localStorage.getItem('brewforecast.volumeUnit');if(Object.hasOwn(volumeUnits,saved))volumeUnit=saved;} catch {}
+const volumeChoice=el('select',{ariaLabel:'Volume display units'},...Object.entries(volumeUnits).map(([key,unit])=>el('option',{value:key,textContent:unit.name})));
+volumeChoice.value=volumeUnit;
+const volumeLabel=el('label',{className:'theme-picker'},'Volumes',volumeChoice);
+document.querySelector('.topbar').append(volumeLabel);
+volumeChoice.addEventListener('change',()=>{
+  volumeUnit=volumeChoice.value;
+  try {localStorage.setItem('brewforecast.volumeUnit',volumeUnit);}catch {}
+  if(readBuildInfo()?.edition!=='offline'&&location.protocol!=='file:')render(current);
+});
+const displayVolume=value=>value/volumeUnits[volumeUnit].factor;
+const volumeSymbol=()=>volumeUnits[volumeUnit].label;
+const formatVolume=value=>value==null?'Not counted':!Number.isFinite(value)?'Unavailable':displayVolume(value).toFixed(2)+' '+volumeSymbol();
 const status = el('p', { role: 'status', className: 'notice' });
 const panel = el('section', { className: 'workspace' });
 let current = 'Overview';
@@ -143,7 +157,7 @@ const beerEditor = b => {
       review.disabled=true;
       try {
         preview=await api('beers/'+b.id+'/reconciliation');
-        summary.textContent='Current calculated stock: '+preview.stocks.map(s=>s.stock_type+': '+liters(s.volume_ml)).join(' · ')+
+        summary.textContent='Current calculated stock: '+preview.stocks.map(s=>s.stock_type+': '+formatVolume(s.volume_ml)).join(' · ')+
           '. Mappings: '+preview.mappings.length+' · Active batches: '+preview.batches.filter(x=>!['completed','cancelled'].includes(x.status)).length;
         counts.hidden=false;
         for(const input of counts.querySelectorAll('input')) input.disabled=false;
@@ -216,15 +230,15 @@ async function overview() {
   const groups=['draft','can'].map(type=>{
     const rows=stock.stocks.filter(r=>r.stock_type===type&&r.physical_pool!==false);
     const known=rows.filter(r=>r.volume_ml!=null);
-    return [type, known.length?liters(known.reduce((sum,r)=>sum+r.volume_ml,0)):'Not counted',
+    return [type, known.length?formatVolume(known.reduce((sum,r)=>sum+r.volume_ml,0)):'Not counted',
       known.length+' of '+rows.length+' stock records counted'];
   });
   const due=forecast.forecasts.filter(r=>r.status==='brew_now');
   const active=batches.filter(b=>!['completed','cancelled'].includes(b.status));
   const sync=worker.jobs?.['POS sync'];
   const cards=[
-    ['Current month observed sales',month?liters(month.total_ml):'No observations',month?month.month.slice(0,7)+' · '+month.source+' · '+month.status:'No current-month record; not a confirmed zero'],
-    ['Last complete month sales',previous?liters(previous.total_ml):'Unavailable',previous?previous.month.slice(0,7)+' · '+previous.source:'No verified complete month'],
+    ['Current month observed sales',month?formatVolume(month.total_ml):'No observations',month?month.month.slice(0,7)+' · '+month.source+' · '+month.status:'No current-month record; not a confirmed zero'],
+    ['Last complete month sales',previous?formatVolume(previous.total_ml):'Unavailable',previous?previous.month.slice(0,7)+' · '+previous.source:'No verified complete month'],
     ...groups.map(([type,volume,note])=>[type==='draft'?'Draft inventory':'Can inventory',volume,note]),
     ['Urgent supply recommendations',String(due.length),'Stock types, not distinct beers; excludes conditional incoming stock'],
     ['Active production batches',String(active.length),'Planned and in progress; not physical stock'],
@@ -237,8 +251,8 @@ async function overview() {
     el('details',{},text('summary','Supply details'),table(['Beer','Stock type','Stockout','Supply by','Confidence'],due.map(r=>[r.name,r.stock_type,r.stockout_date,r.brew_date,r.provisional?'Provisional':'History may be partial']))));
   const rows=history.rows.filter(r=>r.month<currentMonth&&r.status==='complete'&&Number.isFinite(r.total_ml)).slice(-12);
   const sales=el('section',{className:'command-panel'},text('h3','Monthly sales trend'),text('p','Complete reported months only; current partial month excluded.'),
-    ...(rows.length?[forecastGraph([{label:'Observed monthly volume',points:rows.map(r=>({date:r.month,value:r.total_ml/1000}))}],'L',Math.max(1,Math.round((Date.parse(rows.at(-1).month)-Date.parse(rows[0].month))/86400000)+1))]:[text('p','No complete monthly sales history.')]));
-  return [text('h2','Brewery overview'),text('p','As of '+forecast.as_of+' · Costa Rica calendar. Volumes in liters; sales and physical inventory are independent.'),kpis,priorities,
+    ...(rows.length?[forecastGraph([{label:'Observed monthly volume',points:rows.map(r=>({date:r.month,value:displayVolume(r.total_ml)}))}],volumeSymbol(),Math.max(1,Math.round((Date.parse(rows.at(-1).month)-Date.parse(rows[0].month))/86400000)+1))]:[text('p','No complete monthly sales history.')]));
+  return [text('h2','Brewery overview'),text('p','As of '+forecast.as_of+' · Costa Rica calendar. Volumes in '+volumeSymbol()+'; sales and physical inventory are independent.'),kpis,priorities,
     beerCommandCards(forecast.forecasts),sales,
     el('details',{className:'command-panel',open:true},text('summary','POS synchronization and diagnostics'),manualSyncControl(worker),
       text('p',forecast.unmapped_variants.length+' unmapped POS variants · '+forecast.invalid_receipt_count+' invalid receipts'))];
@@ -257,7 +271,7 @@ function beerCommandCards(rows, onRecord = null) {
   ordered.forEach((f,index)=>{
     const draft=f.stock_type==='draft';
     const divisor=draft?f.keg_ml:f.can_ml;
-    const quantity=f.stock_ml==null?'Not counted':Number.isFinite(divisor)&&divisor>0?(f.stock_ml/divisor).toFixed(draft?1:0)+(draft?' sixtels':' cans equivalent'):liters(f.stock_ml);
+    const quantity=f.stock_ml==null?'Not counted':Number.isFinite(divisor)&&divisor>0?(f.stock_ml/divisor).toFixed(draft?1:0)+(draft?' sixtels':' cans equivalent'):formatVolume(f.stock_ml);
     const state=f.stock_ml==null?'unknown':f.stock_ml<0||f.status==='brew_now'?'critical':f.provisional||!Number.isFinite(f.days_remaining)?'unknown':'modeled';
     const days=Number.isFinite(f.days_remaining)?f.days_remaining+' days':'Days unavailable';
     const label=f.shared_keg_inventory?'Shared draft / on-demand cans':draft?'Draft':'Packaged cans';
@@ -328,25 +342,25 @@ function depletionChart(f) {
   const baseline=f.depletion_trajectory??[], conditional=f.conditional_trajectory??[];
   if(!baseline.length) return text('p','Stock trajectory unavailable: count or demand history missing.');
   const horizon=field('Projection horizon','horizon','select',90,[[30,'30 days'],[60,'60 days'],[90,'90 days'],[180,'180 days']]);
-  const units=field('Projection units','units','select','l', [['l','Liters'],...(f.stock_type==='draft'&&f.keg_ml?[['keg','Sixtel equivalents']]:f.can_ml?[['can','Can equivalents']]:[])]);
+  const units=field('Projection units','units','select',volumeUnit, [['l','Liters'],['bbl','US beer barrels (bbl)'],['sixtel','Standard sixtel equivalents'],...(f.stock_type==='draft'&&f.keg_ml?[['keg','Sixtel equivalents']]:f.can_ml?[['can','Can equivalents']]:[])]);
   const output=el('div',{});
   const draw=()=>{
     const days=Number(horizon.querySelector('select').value), unit=units.querySelector('select').value;
-    const factor=unit==='keg'?f.keg_ml:unit==='can'?f.can_ml:1000;
+    const factor=unit==='keg'?f.keg_ml:unit==='can'?f.can_ml:volumeUnits[unit].factor;
     const points=p=>p.slice(0,days).map(d=>({date:d.date,value:d.closing_ml/factor}));
     const series=[{label:'Without scheduled supply',points:points(baseline)},
       {label:'With scheduled supply',points:points(conditional),dashed:true}];
     if(f.reorder_ml!=null)series.push({label:'Reorder threshold',dashed:true,
       points:baseline.slice(0,days).map(d=>({date:d.date,value:f.reorder_ml/factor}))});
-    output.replaceChildren(forecastGraph(series,unit==='l'?'L':unit,days),
+    output.replaceChildren(forecastGraph(series,volumeUnits[unit]?.label??unit,days),
       text('p','First stockout: '+(f.stockout_date??'Unavailable')+' · '+(f.supply_type==='purchased'?'Order by: ':'Brew by: ')+(f.brew_date??'Unavailable')),
-      ...conditional.slice(0,days).filter(p=>p.arrival_ml>0).map(p=>text('p','Conditional arrival: '+p.date+' · '+liters(p.arrival_ml))));
+      ...conditional.slice(0,days).filter(p=>p.arrival_ml>0).map(p=>text('p','Conditional arrival: '+p.date+' · '+formatVolume(p.arrival_ml))));
   };
   horizon.addEventListener('change',draw);units.addEventListener('change',draw);draw();
   const history=f.historical_demand??[];
   return el('section',{},text('h4','Daily stock projection'),text('p','Closing balances stop at first depletion. Scheduled supply is conditional, not inventory.'),
     horizon,units,output,...(history.length?[el('details',{},text('summary','Observed historical demand'),
-      forecastGraph([{label:'Observed demand',points:history.map(p=>({date:p.date,value:p.volume_ml/1000}))}],'L',Math.max(history.length,Math.round((Date.parse(history.at(-1).date)-Date.parse(history[0].date))/86400000)+1)))]:[]));
+      forecastGraph([{label:'Observed demand',points:history.map(p=>({date:p.date,value:displayVolume(p.volume_ml)}))}],volumeSymbol(),Math.max(history.length,Math.round((Date.parse(history.at(-1).date)-Date.parse(history[0].date))/86400000)+1)))]:[]));
 }
 
 function breweryForecast(rows) {
@@ -359,18 +373,18 @@ function breweryForecast(rows) {
     const known=active.filter(r=>r.stock_ml!=null);
     const modeled=active.filter(r=>!r.provisional&&r.depletion_trajectory?.length);
     const series=modeled.map(r=>({label:r.name+' · '+r.stock_type,
-      points:r.depletion_trajectory.slice(0,days).map(p=>({date:p.date,value:p.closing_ml/1000}))}));
+      points:r.depletion_trajectory.slice(0,days).map(p=>({date:p.date,value:displayVolume(p.closing_ml)}))}));
     const aggregate=[];
     for(let i=0;i<days&&active.length;i++){
       const points=active.map(r=>r.depletion_trajectory?.[i]);
       if(modeled.length!==active.length||points.some(p=>!p)||points.some(p=>p.date!==points[0].date))break;
-      aggregate.push({date:points[0].date,value:points.reduce((sum,p)=>sum+p.closing_ml/1000,0)});
+      aggregate.push({date:points[0].date,value:points.reduce((sum,p)=>sum+displayVolume(p.closing_ml),0)});
     }
     if(aggregate.length)series.push({label:'Combined selected pools',points:aggregate,dashed:true});
     output.replaceChildren(text('p',known.length+' of '+active.length+' physical pools counted · '+modeled.length+' comparable non-provisional projections'),
-      text('p','Counted physical volume: '+(known.length?liters(known.reduce((sum,r)=>sum+r.stock_ml,0)):'Unavailable')),
+      text('p','Counted physical volume: '+(known.length?formatVolume(known.reduce((sum,r)=>sum+r.stock_ml,0)):'Unavailable')),
       text('p',modeled.length===active.length&&aggregate.length?'Aggregate stops when any selected projection ends.':'Incomplete aggregate coverage: unknown, stale or insufficient projections are not zero.'),
-      ...(series.length?[forecastGraph(series,'L',days)]:[text('p','No comparable projections available.')]),
+      ...(series.length?[forecastGraph(series,volumeSymbol(),days)]:[text('p','No comparable projections available.')]),
       table(['Beer / pool','Stockout priority','Supply deadline','Data quality'],[...active].sort((a,b)=>(a.stockout_date??'9999').localeCompare(b.stockout_date??'9999')).map(r=>[
         r.name+' · '+r.stock_type,r.stockout_date??'Unavailable',r.brew_date??'Unavailable',r.provisional?'Provisional':r.stock_ml==null?'Not counted':!r.forecast?'Insufficient history':'Modeled'])));
   };
@@ -392,16 +406,16 @@ async function forecasts() {
     text('h3', f.name + ' · ' + (f.shared_keg_inventory ? 'Shared keg stock' : f.stock_type)),
     el('strong', {className:f.status === 'brew_now' ? 'urgent' : '', textContent:f.status.replaceAll('_',' ')}),
     el('dl', {}, ...[
-      ['Inventory', liters(f.stock_ml)], ['Daily demand', f.forecast ? liters(f.forecast.daily_ml) : 'Insufficient history'],
+      ['Inventory', formatVolume(f.stock_ml)], ['Daily demand', f.forecast ? formatVolume(f.forecast.daily_ml) : 'Insufficient history'],
       ['Days remaining', f.days_remaining], [f.supply_type==='purchased'?'Order by':'Brew by', f.brew_date], ['Stockout', f.stockout_date],
-      ['Reorder level', f.reorder_ml == null ? null : liters(f.reorder_ml)], ['Backtest MAE', f.forecast ? liters(f.forecast.backtest_mae_ml) : null],
+      ['Reorder level', f.reorder_ml == null ? null : formatVolume(f.reorder_ml)], ['Backtest MAE', f.forecast ? formatVolume(f.forecast.backtest_mae_ml) : null],
       ['Demand model', f.forecast?.method === 'annual_weekday' ? 'Annual and weekday pattern (calendar-day projection)' : f.forecast?.method === 'annual_seasonal' ? 'Annual seasonal pattern (calendar-month projection)' : f.forecast?.method === 'weekday' ? 'Weekday pattern (day-by-day stock projection)' : f.forecast?.method ?? null],
     ].flatMap(([k,v]) => [text('dt',k),text('dd',v)])),
     ...Object.entries(f.channel_forecasts ?? {}).map(([channel,detail])=>text('p',
-      ({draft:'Taproom draft',distribution:'Distribution kegs',can:f.shared_keg_inventory?'On-demand cans':'Packaged cans'})[channel]+': '+(detail.forecast ? liters(detail.forecast.daily_ml)+' / day' : detail.status.replaceAll('_',' ')))),
+      ({draft:'Taproom draft',distribution:'Distribution kegs',can:f.shared_keg_inventory?'On-demand cans':'Packaged cans'})[channel]+': '+(detail.forecast ? formatVolume(detail.forecast.daily_ml)+' / day' : detail.status.replaceAll('_',' ')))),
     text('p', f.provisional ? 'Provisional: incomplete or stale data.' : 'Historical stock availability may be incomplete.'),
     ...(f.with_scheduled_supply?.stockout_date ? [text('p','Conditional stockout with scheduled supply: '+f.with_scheduled_supply.stockout_date),text('p',(f.supply_type==='purchased'?'Conditional order date: ':'Conditional brew date: ')+f.with_scheduled_supply.brew_date)] : []),
-    ...(f.scheduled_receipts??[]).map(r=>text('p','Planned receipt: '+r.ready_date+' · '+liters(r.volume_ml))),depletionChart(f)));
+    ...(f.scheduled_receipts??[]).map(r=>text('p','Planned receipt: '+r.ready_date+' · '+formatVolume(r.volume_ml))),depletionChart(f)));
   return [text('h2','Demand forecasts'), text('p','As of ' + data.as_of), settings, text('p','Excluding distribution changes projected demand only; recorded sales and physical stock deductions remain unchanged. Separate channel estimates remain visible.'), ...warnings.map(w => el('p',{className:'warning',textContent:w})),
     ...(cards.length?[breweryForecast(data.forecasts)]:[]), cards.length ? el('div',{className:'cards'},...cards) : text('p','Add beers and import sales to begin forecasting.')];
 }
@@ -413,9 +427,9 @@ function inventoryVisuals(stocks,events,beers,forecasts) {
     const low=s.volume_ml!=null&&(s.volume_ml<=0||prediction?.status==='brew_now');
     const label=s.volume_ml==null?'Unknown stock':s.volume_ml<0?'Negative balance':low?'Low stock':'Counted balance';
     return el('article',{className:'forecast-card'},text('h4',s.name+' · '+s.stock_type),
-      text('strong',liters(s.volume_ml)),text('p',label),
+      text('strong',formatVolume(s.volume_ml)),text('p',label),
       ...(s.volume_ml==null?[]:[el('meter',{min:-max,max,value:s.volume_ml,ariaLabel:s.name+' '+s.stock_type+' balance'}),
-        text('p','Manual movement since count: '+liters(s.manual_delta_ml)),text('p','POS consumption since count: '+liters(s.pos_consumed_ml))]));
+        text('p','Manual movement since count: '+formatVolume(s.manual_delta_ml)),text('p','POS consumption since count: '+formatVolume(s.pos_consumed_ml))]));
   });
   const beer=field('Movement beer','beer','select','all',[['all','All beers'],...beers.map(b=>[b.id,b.name])]);
   const type=field('Movement stock type','stock','select','all',[['all','All stock types'],...stockChoices]);
@@ -426,7 +440,7 @@ function inventoryVisuals(stocks,events,beers,forecasts) {
     const scale=Math.max(1,...rows.map(e=>Math.abs(e.volume_ml)));
     output.replaceChildren(...(rows.length?rows.map(e=>el('div',{className:'editor'},
       text('p',formatTimestamp(e.occurred_at)+' · '+(beers.find(b=>b.id===e.beer_id)?.name??'Unknown beer')+' · '+e.stock_type+' · '+e.kind),
-      text('p',(e.original_quantity!=null&&e.original_unit?e.original_quantity+' '+e.original_unit+' · ':'')+liters(e.volume_ml)+(e.kind==='count'?' · Physical baseline, not movement':'')),
+      text('p',(e.original_quantity!=null&&e.original_unit?e.original_quantity+' '+e.original_unit+' · ':'')+formatVolume(e.volume_ml)+(e.kind==='count'?' · Physical baseline, not movement':'')),
       el('meter',{min:-scale,max:scale,value:e.volume_ml,ariaLabel:'Event '+e.id+' volume'}))):[text('p','No matching active inventory events.')]));
   }
   for(const c of [beer,type]) c.addEventListener('change',draw);
@@ -511,7 +525,7 @@ async function inventory() {
 
   const editSections = [];
   const describeImpact = preview => preview.impact.map(i =>
-    i.name+' · '+i.stock_type+': '+liters(i.before_ml)+' → '+liters(i.after_ml)).join('\\n');
+    i.name+' · '+i.stock_type+': '+formatVolume(i.before_ml)+' → '+formatVolume(i.after_ml)).join('\\n');
   const eventRows = events.map(e => {
     const managed = !e.revision || ['production:','reconciliation:'].some(prefix=>(e.event_key??'').startsWith(prefix));
     const deleted = Boolean(e.deleted_at);
@@ -584,7 +598,7 @@ async function inventory() {
       }
     }
     return [formatTimestamp(e.occurred_at),beers.find(b=>b.id===e.beer_id)?.name,e.stock_type,
-      e.kind+(deleted?' (deleted)':''),e.original_unit && e.original_quantity != null ? el('div',{},text('strong',e.original_quantity+' '+e.original_unit),text('p',liters(e.volume_ml))) : el('div',{},text('span',liters(e.volume_ml)),text('p','Legacy / original unit unknown')),e.note,controls];
+      e.kind+(deleted?' (deleted)':''),e.original_unit && e.original_quantity != null ? el('div',{},text('strong',e.original_quantity+' '+e.original_unit),text('p',formatVolume(e.volume_ml))) : el('div',{},text('span',formatVolume(e.volume_ml)),text('p','Legacy / original unit unknown')),e.note,controls];
   });
   const physical=data.stocks.filter(s=>s.physical_pool!==false);
   const forecasts=forecastData.forecasts??[];
@@ -608,7 +622,7 @@ async function inventory() {
   return [text('h2','Inventory'),beerCommandCards(pools,choices.length?recordCount:null),
     ...(choices.length?[editor]:[text('p','Add beers before recording stock.')]),
     inventoryVisuals(physical,events,beers,forecasts),text('p','Counts are physical baselines. Enter distribution only if it is not recorded in the POS.'),
-    table(['Beer','Stock','Volume','Sixtel equivalents','Counted at'],data.stocks.filter(s=>s.physical_pool!==false).map(s=>[s.name,s.stock_type,liters(s.volume_ml),s.stock_type==='draft'&&s.volume_ml!=null?(s.volume_ml/s.keg_ml).toFixed(2):null,formatTimestamp(s.counted_at)])),
+    table(['Beer','Stock','Volume','Sixtel equivalents','Counted at'],data.stocks.filter(s=>s.physical_pool!==false).map(s=>[s.name,s.stock_type,formatVolume(s.volume_ml),s.stock_type==='draft'&&s.volume_ml!=null?(s.volume_ml/s.keg_ml).toFixed(2):null,formatTimestamp(s.counted_at)])),
     data.unmapped_variants.length ? el('section',{className:'warning'},
       text('p','Unmapped products (POS names; IDs shown only when catalog names are unavailable):'),
       el('ul',{},...(data.unmapped_products ?? data.unmapped_variants.map(variant_id=>({variant_id,display_name:variant_id})))
@@ -667,7 +681,7 @@ function productionVessels(equipment,batches,beers) {
     const state=!e.active?'Inactive':conflict?'Reservation conflict':current.length?'Reserved today':'No reservation today';
     return el('article',{className:'command-panel vessel-card'+(conflict?' vessel-conflict':'')},
       el('div',{className:'vessel-heading'},el('span',{className:'vessel-symbol',ariaHidden:'true'},text('span',e.kind==='fermenter'?'FV':'BT')),
-        el('div',{},text('h4',e.name),text('p',e.kind+' · '+liters(e.capacity_ml)),text('strong',state))),
+        el('div',{},text('h4',e.name),text('p',e.kind+' · '+formatVolume(e.capacity_ml)),text('strong',state))),
       text('p','Reported stage: '+(reported.length?reported.map(r=>(beers.find(b=>b.id===r.batch.beer_id)?.name??'Unknown beer')+' · '+r.batch.status).join(', '):'None recorded')),
       text('p','Next reservation: '+(future.length?future[0].from+' · '+(beers.find(b=>b.id===future[0].batch.beer_id)?.name??'Unknown beer'):'None scheduled')),
       ...current.map(r=>text('p','Reserved: '+(beers.find(b=>b.id===r.batch.beer_id)?.name??'Unknown beer')+' through '+r.to)));
@@ -780,7 +794,7 @@ async function production() {
     }),text('p','Planned batches reserve equipment by date. Only completed packaging increases physical stock. Record opening stock counts before packaging.'),
     table(['Batch','Beer','Brew','Transfer','Ready','Fermenter','Brite','Status'],batches.map(b=>[b.id,beers.find(x=>x.id===b.beer_id)?.name,b.brew_date,b.transfer_date,b.ready_date,equipment.find(e=>e.id===b.fermenter_id)?.name,equipment.find(e=>e.id===b.brite_id)?.name,b.status])),
     ...(choices.length?[batchForm({})]:[text('p','Add an active beer first.')]),...nodes,text('h3','Equipment configuration'),
-    ...equipment.map(e=>el('details',{className:'editor'},text('summary',e.name+' · '+liters(e.capacity_ml)),form('Equipment settings',[field('Capacity (mL)','capacity_ml','number',e.capacity_ml),field('Active','active','checkbox',e.active)],'Save equipment',f=>api('production/equipment/'+e.id,'PUT',{capacity_ml:Number(f.capacity_ml.value),active:f.active.checked}))))];
+    ...equipment.map(e=>el('details',{className:'editor'},text('summary',e.name+' · '+formatVolume(e.capacity_ml)),form('Equipment settings',[field('Capacity (mL)','capacity_ml','number',e.capacity_ml),field('Active','active','checkbox',e.active)],'Save equipment',f=>api('production/equipment/'+e.id,'PUT',{capacity_ml:Number(f.capacity_ml.value),active:f.active.checked}))))];
 }
 
 async function historicalImport() {
@@ -837,7 +851,7 @@ async function historicalImport() {
         can_change_month:f.can_change_month.value});
       if (token !== revision) return;
       result.replaceChildren(table(['Month','Draft','Distribution kegs','Distribution cans','Can size (mL)','Total','Status'],
-        data.rows.map(r=>[r.month,liters(r.taproom_ml),liters(r.distribution_keg_ml),liters(r.distribution_can_ml),r.can_ml,liters(r.total_ml),r.status])));
+        data.rows.map(r=>[r.month,formatVolume(r.taproom_ml),formatVolume(r.distribution_keg_ml),formatVolume(r.distribution_can_ml),r.can_ml,formatVolume(r.total_ml),r.status])));
       payload = data.importable ? data.import_payload : null;
       commit.disabled = !payload;
       message.textContent = payload ? 'Review the preview before confirming.' : 'Conflicting months must be resolved before importing.';
@@ -890,8 +904,8 @@ function historyVerification(rows=[]) {
     try {
       const path = 'history/monthly/verification/'+selected+'-01';
       const row = await api(path);
-      review.append(text('p',selected+' · '+row.status+' · '+liters(row.total_ml)),
-        text('p','Draft: '+liters(row.taproom_ml)+' · Kegs: '+liters(row.distribution_keg_ml)+' · Cans: '+liters(row.distribution_can_ml)),
+      review.append(text('p',selected+' · '+row.status+' · '+formatVolume(row.total_ml)),
+        text('p','Draft: '+formatVolume(row.taproom_ml)+' · Kegs: '+formatVolume(row.distribution_keg_ml)+' · Cans: '+formatVolume(row.distribution_can_ml)),
         text('p','Observed dates: '+(row.first_receipt_day||'None')+' to '+(row.last_receipt_day||'None')),
         text('p','Unmapped lines: '+row.unmapped_lines+' · Invalid lines: '+row.invalid_lines));
       if (row.status==='complete') {
@@ -965,13 +979,13 @@ function accuracyChart(report) {
   const minimum=Math.min(0,...rows.flatMap(r=>series.map(([key])=>r[key])));
   const errorMax=Math.max(1,...rows.flatMap(r=>series.slice(1).map(([key])=>Math.abs(r[key]-r.actual_ml))));
   return el('details',{className:'editor'},text('summary','Actual versus predicted monthly sales'),
-    text('p','Matched held-out months only; volume and absolute error in liters.'),
+    text('p','Matched held-out months only; volume and absolute error in '+volumeSymbol()+'.'),
     ...rows.map(r=>el('section',{},text('h4',r.month.slice(0,7)),
-      ...series.map(([key,label])=>el('div',{},text('p',label+': '+liters(r[key])),
+      ...series.map(([key,label])=>el('div',{},text('p',label+': '+formatVolume(r[key])),
         el('meter',{min:minimum,max:maximum,value:r[key],ariaLabel:r.month+' '+label}),
-        ...(key==='actual_ml'?[]:[text('p','Absolute error: '+liters(Math.abs(r[key]-r.actual_ml))),
+        ...(key==='actual_ml'?[]:[text('p','Absolute error: '+formatVolume(Math.abs(r[key]-r.actual_ml))),
           el('meter',{min:0,max:errorMax,value:Math.abs(r[key]-r.actual_ml),ariaLabel:r.month+' '+label+' error'})]))))),
-    table(['Month','Actual','Recent daily rate','Historical seasonal'],rows.map(r=>[r.month.slice(0,7),...series.map(([key])=>liters(r[key]))])));
+    table(['Month','Actual','Recent daily rate','Historical seasonal'],rows.map(r=>[r.month.slice(0,7),...series.map(([key])=>formatVolume(r[key]))])));
 }
 
 async function historicalDashboard() {
@@ -1042,9 +1056,9 @@ async function historicalDashboard() {
   const latestRows=rows.filter(r=>r.month.startsWith(latestYear+'-'));
   const currentTotal=latestRows.reduce((sum,r)=>sum+r.total_ml,0);
   const monthToDate=latestRows.filter(r=>r.status==='partial').reduce((sum,r)=>sum+r.total_ml,0);
-  const kpis=[ [latestYear+' observed sales',liters(currentTotal)],['Month to date',liters(monthToDate)],['Months with data',String(rows.length)],['Months to verify',String(pendingCount)] ];
+  const kpis=[ [latestYear+' observed sales',formatVolume(currentTotal)],['Month to date',formatVolume(monthToDate)],['Months with data',String(rows.length)],['Months to verify',String(pendingCount)] ];
   nodes.unshift(el('div',{className:'analytics-kpis'},...kpis.map(([label,value],i)=>el('div',{className:'analytics-kpi'+(i===3&&pendingCount?' analytics-warning':'')},text('h3',label),text('strong',value)))));
-  nodes.push(text('p',rows.length+' months with data · '+liters(total)+' observed net sales'));
+  nodes.push(text('p',rows.length+' months with data · '+formatVolume(total)+' observed net sales'));
   nodes=sections.seasonality;
   const peak=Math.max(1,...rows.map(r=>Math.abs(r.total_ml)));
   const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -1054,12 +1068,12 @@ async function historicalDashboard() {
     if(!r) return text('span','Missing');
     const label=complete(r)?'Complete':r.status==='partial'?'Month to date':'Unverified';
     const cell=el('span',{className:'seasonal-cell seasonal-'+(complete(r)?'complete':r.status==='partial'?'mtd':'unverified'),
-      title:label+' · '+liters(r.total_ml)+' · '+source(r)},text('strong',liters(r.total_ml)),...(!complete(r)?[text('small',label)]:[]));
+      title:label+' · '+formatVolume(r.total_ml)+' · '+source(r)},text('strong',formatVolume(r.total_ml)),...(!complete(r)?[text('small',label)]:[]));
     cell.style.backgroundColor='color-mix(in srgb, var(--seasonal-color) '+Math.round(12+45*Math.abs(r.total_ml)/peak)+'%, transparent)';
     return cell;
   })]));
   nodes.push(el('section',{className:'editor seasonal-heatmap'},text('h3','Seasonal sales heatmap'),
-    text('p','All observed net sales in liters. Shading indicates absolute volume, not growth. Month to date and unverified months are included but marked separately.'),
+    text('p','All observed net sales in '+volumeSymbol()+'. Shading indicates absolute volume, not growth. Month to date and unverified months are included but marked separately.'),
     el('div',{className:'seasonal-legend'},...['Complete','Unverified','Month to date'].map((label,i)=>el('span',{className:'seasonal-'+['complete','unverified','mtd'][i]},label)),text('span','Missing = no data')),heatmap));
   nodes=sections.overview;
   const annual=years.map(year=>{
@@ -1072,12 +1086,12 @@ async function historicalDashboard() {
     text('p','Total includes complete history, unverified POS months and current month to date. Negative net volumes are shown in the table; the chart uses absolute segment lengths.'),
     ...annual.map(a=>el('div',{className:'annual-sales-row'},text('strong',a.year),
       el('div',{className:'annual-sales-track'},...['complete','unverified','mtd'].map(k=>{
-        const segment=el('span',{className:'seasonal-'+k,title:k+': '+liters(a[k])});
+        const segment=el('span',{className:'seasonal-'+k,title:k+': '+formatVolume(a[k])});
         segment.style.width=100*Math.abs(a[k])/annualScale+'%';return segment;
-      })),text('strong',liters(a.total)))),
+      })),text('strong',formatVolume(a.total)))),
     el('details',{},text('summary','Annual volume details'),table(['Year','Months with data','Complete volume','Unverified volume','Month to date',...channels.map(c=>c[1]),'Total observed'],annual.map(a=>[
-      a.year,a.group.length,liters(a.complete),liters(a.unverified),liters(a.mtd),
-      ...channels.map(c=>liters(a.group.reduce((sum,r)=>sum+r[c[2]],0))),liters(a.total)])))));
+      a.year,a.group.length,formatVolume(a.complete),formatVolume(a.unverified),formatVolume(a.mtd),
+      ...channels.map(c=>formatVolume(a.group.reduce((sum,r)=>sum+r[c[2]],0))),formatVolume(a.total)])))));
   sections.verification.push(historyVerification(rows));
   nodes=sections.comparisons;
   // Compare only contiguous complete January-through-cutoff periods, never partial months.
@@ -1091,7 +1105,7 @@ async function historicalDashboard() {
       months++; currentTotal+=a.total_ml; previousTotal+=b.total_ml;
     }
     return [year,months?'Jan–'+String(months).padStart(2,'0'):'No comparable period',
-      months?liters(currentTotal):'—',months?liters(previousTotal):'—',
+      months?formatVolume(currentTotal):'—',months?formatVolume(previousTotal):'—',
       months && previousTotal>0?((currentTotal/previousTotal-1)*100).toFixed(1)+'%':'Unavailable'];
   });
   nodes.push(text('h3','Comparable year-to-date sales'),
@@ -1102,10 +1116,10 @@ async function historicalDashboard() {
     const prior=previous(row);
     return !prior || !complete(row) || !complete(prior) || prior.total_ml<=0 ? 'Not comparable' : ((row.total_ml/prior.total_ml-1)*100).toFixed(1)+'%';
   };
-  nodes.push(text('h3','Monthly sales and year-over-year comparison'),table(['Month','Source','Status','Observed dates',...channels.map(c=>c[1]),'Total','YoY total'],rows.map(r=>[r.month.slice(0,7),source(r),r.confirmed_zero?'confirmed zero':r.status,coverage(r),...channels.map(c=>liters(r[c[2]])),liters(r.total_ml),yoy(r)])));
+  nodes.push(text('h3','Monthly sales and year-over-year comparison'),table(['Month','Source','Status','Observed dates',...channels.map(c=>c[1]),'Total','YoY total'],rows.map(r=>[r.month.slice(0,7),source(r),r.confirmed_zero?'confirmed zero':r.status,coverage(r),...channels.map(c=>formatVolume(r[c[2]])),formatVolume(r.total_ml),yoy(r)])));
   const pairs=rows.filter(r=>complete(r)&&previous(r)&&complete(previous(r)));
   const comparison=el('section',{className:'editor historical-comparison'},text('h3','Matched monthly sales comparison'),
-    text('p','Only complete same-month pairs are shown; volumes in liters.'));
+    text('p','Only complete same-month pairs are shown; volumes in '+volumeSymbol()+'.'));
   if(!pairs.length) comparison.append(text('p','No comparable complete month pairs.'));
   else {
     const min=Math.min(0,...pairs.flatMap(r=>[r.total_ml,previous(r).total_ml]));
@@ -1113,16 +1127,16 @@ async function historicalDashboard() {
     for(const r of pairs) {
       const prior=previous(r), label=r.month.slice(0,7);
       comparison.append(el('section',{},text('h4',label),
-        text('p','Current: '+liters(r.total_ml)),el('meter',{min,max,value:r.total_ml,ariaLabel:label+' current matched volume'}),
-        text('p','Prior year: '+liters(prior.total_ml)),el('meter',{min,max,value:prior.total_ml,ariaLabel:label+' prior matched volume'})));
+        text('p','Current: '+formatVolume(r.total_ml)),el('meter',{min,max,value:r.total_ml,ariaLabel:label+' current matched volume'}),
+        text('p','Prior year: '+formatVolume(prior.total_ml)),el('meter',{min,max,value:prior.total_ml,ariaLabel:label+' prior matched volume'})));
     }
   }
   nodes.push(comparison);
   const diagnosticRows = rows.map(r=>r.pos_observation || (r.source==='pos'?r:null)).filter(Boolean);
-  if (diagnosticRows.length) sections.verification.push(text('h3','POS receipt diagnostics'),table(['Month','Observed net POS volume','Unmapped lines','Invalid lines'],diagnosticRows.map(r=>[r.month.slice(0,7),liters(r.total_ml),r.unmapped_lines,r.invalid_lines])));
+  if (diagnosticRows.length) sections.verification.push(text('h3','POS receipt diagnostics'),table(['Month','Observed net POS volume','Unmapped lines','Invalid lines'],diagnosticRows.map(r=>[r.month.slice(0,7),formatVolume(r.total_ml),r.unmapped_lines,r.invalid_lines])));
   const minimum = Math.min(0,...rows.map(r=>r.total_ml));
   const maximum = Math.max(1,...rows.map(r=>r.total_ml));
-  nodes.push(text('h3','Monthly volume trend'),el('div',{className:'editor'},...rows.map(r=>el('div',{},text('span',r.month.slice(0,7)+' · '+liters(r.total_ml)),el('meter',{min:minimum,max:maximum,value:r.total_ml,ariaLabel:r.month.slice(0,7)+' sold volume'})))));
+  nodes.push(text('h3','Monthly volume trend'),el('div',{className:'editor'},...rows.map(r=>el('div',{},text('span',r.month.slice(0,7)+' · '+formatVolume(r.total_ml)),el('meter',{min:minimum,max:maximum,value:r.total_ml,ariaLabel:r.month.slice(0,7)+' sold volume'})))));
   const channelChart=el('section',{className:'editor channel-stacks'},text('h3','Monthly sales by measured channel'),
     text('p','Positive sales stack to the right; negative net volumes stack to the left. Incomplete months show observed volumes only.'));
   const colors=['#2563eb','#059669','#d97706'];
@@ -1136,14 +1150,14 @@ async function historicalDashboard() {
       channels.forEach((c,i)=>{
         const v=r[c[2]];
         if(!Number.isFinite(v)||sign*v<=0)return;
-        const segment=el('span',{title:c[1]+': '+liters(v)});
+        const segment=el('span',{title:c[1]+': '+formatVolume(v)});
         segment.style.cssText='background:'+colors[i]+';width:'+100*Math.abs(v)/scale+'%';
         half.append(segment);
       });
       bar.append(half);
     }
     channelChart.append(text('h4',label+' · '+r.status),bar,
-      text('p',channels.map(c=>c[1]+': '+liters(r[c[2]])).join(' · ')));
+      text('p',channels.map(c=>c[1]+': '+formatVolume(r[c[2]])).join(' · ')));
   }
   nodes.push(channelChart);
   nodes=sections.explore;
@@ -1179,13 +1193,13 @@ async function historicalDashboard() {
     }
     const values=displayed.flatMap(r=>[r[channel],comparablePrior(r)?.[channel]??0]);
     const min=Math.min(0,...values), max=Math.max(1,...values);
-    filteredOutput.replaceChildren(text('p',displayed.length+' matching months · '+liters(displayed.reduce((sum,r)=>sum+r[channel],0))+' observed net volume'),
-      table(['Month','Source','Coverage','Selected volume','Comparable prior year'],displayed.map(r=>[r.month.slice(0,7),source(r),r.status,liters(r[channel]),comparablePrior(r)?liters(comparablePrior(r)[channel]):'Not comparable'])),
+    filteredOutput.replaceChildren(text('p',displayed.length+' matching months · '+formatVolume(displayed.reduce((sum,r)=>sum+r[channel],0))+' observed net volume'),
+      table(['Month','Source','Coverage','Selected volume','Comparable prior year'],displayed.map(r=>[r.month.slice(0,7),source(r),r.status,formatVolume(r[channel]),comparablePrior(r)?formatVolume(comparablePrior(r)[channel]):'Not comparable'])),
       el('div',{className:'editor'},...displayed.map(r=>el('div',{},
         text('strong',r.month.slice(0,7)+' · '+r.status),
-        text('p','Current: '+liters(r[channel])),
+        text('p','Current: '+formatVolume(r[channel])),
         el('meter',{min,max,value:r[channel],ariaLabel:r.month.slice(0,7)+' filtered volume'}),
-        ...(comparablePrior(r)?[text('p','Prior year: '+liters(comparablePrior(r)[channel])),el('meter',{min,max,value:comparablePrior(r)[channel],ariaLabel:r.month.slice(0,7)+' comparable prior year'})]:[text('p','Prior year not comparable')])))));
+        ...(comparablePrior(r)?[text('p','Prior year: '+formatVolume(comparablePrior(r)[channel])),el('meter',{min,max,value:comparablePrior(r)[channel],ariaLabel:r.month.slice(0,7)+' comparable prior year'})]:[text('p','Prior year not comparable')])))));
   }
   for(const control of [start,end,selectedChannel,selectedSource,selectedCoverage]) control.addEventListener('change',filterHistory);
   filterHistory();
@@ -1221,7 +1235,7 @@ async function historicalDashboard() {
     } else {
       nodes.push(text('p','Preferred model: '+report.preferred_model.replaceAll('_',' ')),
         table(['Model','Months','MAE','WAPE','Bias'],Object.entries(report.models).map(([name,m])=>[
-          name.replaceAll('_',' '),m.observations,liters(m.mae_ml),m.wape_pct===null?'Unavailable':m.wape_pct.toFixed(1)+'%',liters(m.bias_ml)])),accuracyChart(report));
+          name.replaceAll('_',' '),m.observations,formatVolume(m.mae_ml),m.wape_pct===null?'Unavailable':m.wape_pct.toFixed(1)+'%',formatVolume(m.bias_ml)])),accuracyChart(report));
     }
   }
   sections.accuracy.push(...nodes);
