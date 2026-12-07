@@ -974,6 +974,20 @@ async function historicalDashboard() {
   const years = [...new Set(rows.map(r=>r.month.slice(0,4)))].sort();
   const total = rows.reduce((sum,r)=>sum+r.total_ml,0);
   nodes.push(text('p',rows.length+' months with data · '+liters(total)+' observed net sales'));
+  const peak=Math.max(1,...rows.filter(complete).map(r=>Math.abs(r.total_ml)));
+  const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const heatmap=table(['Year',...months],years.map(year=>[year,...months.map((_,i)=>{
+    const key=year+'-'+String(i+1).padStart(2,'0')+'-01';
+    const r=byMonth.get(key);
+    if(!r) return text('span','Missing');
+    if(!complete(r)) return text('span','Partial / unverified: '+liters(r.total_ml));
+    const cell=text('span',liters(r.total_ml));
+    cell.className='seasonal-cell';
+    cell.style.backgroundColor='color-mix(in srgb, var(--accent) '+Math.round(10+40*Math.abs(r.total_ml)/peak)+'%, transparent)';
+    return cell;
+  })]));
+  nodes.push(el('section',{className:'editor seasonal-heatmap'},text('h3','Seasonal sales heatmap'),
+    text('p','Complete monthly net volumes in liters; shading indicates absolute volume, not growth. Missing and incomplete months are not included in the color scale.'),heatmap));
   nodes.push(text('h3','Annual observed volumes (may include partial months)'),table(['Year','Months','Complete months',...channels.map(c=>c[1]),'Total'],years.map(year=>{
     const group = rows.filter(r=>r.month.startsWith(year+'-'));
     return [year,group.length,group.filter(complete).length,...channels.map(c=>liters(group.reduce((sum,r)=>sum+r[c[2]],0))),liters(group.reduce((sum,r)=>sum+r.total_ml,0))];
