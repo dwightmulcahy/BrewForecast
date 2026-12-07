@@ -85,6 +85,15 @@ test('historical dashboard displays actual imported volumes and comparable month
   await expect(page.getByRole('heading',{name:'POS receipt diagnostics'})).toBeVisible();
   await expect(page.locator('table').filter({has:page.getByRole('columnheader',{name:'YoY total'})}).getByText('Not comparable',{exact:true})).toHaveCount(4);
   await expect(ytd.getByRole('row').filter({has:page.getByRole('cell',{name:'2026',exact:true})})).toContainText('No comparable period');
+  await page.getByLabel('Month coverage').selectOption('complete');
+  await expect(page.getByText('4 matching months · 60.00 L observed net volume')).toBeVisible();
+  await page.getByLabel('Month coverage').selectOption('incomplete');
+  await expect(page.getByText('1 matching months · 5.36 L observed net volume')).toBeVisible();
+  await page.getByLabel('Sales source').selectOption('csv');
+  await expect(page.getByText('No months match the selected filters.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Export filtered CSV'})).toBeDisabled();
+  await page.getByLabel('Month coverage').selectOption('all');
+  await page.getByLabel('Sales source').selectOption('all');
   await page.getByLabel('Sales source').selectOption('pos');
   await page.getByLabel('Sales channel').selectOption('distribution_can_ml');
   await expect(page.getByText('1 matching months · 0.35 L observed net volume')).toBeVisible();
