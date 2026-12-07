@@ -76,19 +76,21 @@ function field(label, name, type = 'text', value = '', options = []) {
   return el('label', {}, text('span', label), input);
 }
 
-function form(title, fields, submit, handler) {
+function form(title, fields, submit, handler, {feedback=null, afterSave=null}={}) {
   const button = el('button', {type:'submit', textContent:submit, className:'primary'});
   const node = el('form', {className:'editor'}, text('h3', title), el('div', {className:'fields'}, ...fields), button);
   node.addEventListener('submit', async event => {
     event.preventDefault();
     button.disabled = true;
-    status.textContent = 'Saving…';
+    const message=value=>{status.textContent=value;if(feedback)feedback.textContent=value;};
+    message('Saving…');
     try {
       await handler(node.elements);
-      status.textContent = 'Saved.';
-      await render(current, true);
+      if(afterSave) await afterSave();
+      else await render(current, true);
+      message('Saved.');
     } catch (error) {
-      status.textContent = error.message;
+      message(error.message);
     } finally {
       button.disabled = false;
     }
@@ -946,14 +948,19 @@ function historyVerification(rows=[]) {
   const [year,monthNumber]=currentMonth.split('-').map(Number);
   monthInput.max=new Date(Date.UTC(year,monthNumber-2,1)).toISOString().slice(0,7);
   const review = el('div',{className:'editor'});
-  const button = el('button',{type:'button',textContent:'Review POS month',onclick:async()=>{
+  const feedback=el('p',{role:'status',className:'notice',ariaLabel:'POS verification result'});
+  const button = el('button',{type:'button',textContent:'Review POS month',onclick:()=>loadReview()});
+  async function loadReview(preserveFeedback=false){
+    if(!preserveFeedback)feedback.textContent='';
     review.replaceChildren();
     const selected = month.querySelector('input').value;
     if (!selected) { review.append(text('p','Choose a completed month.')); return; }
     button.disabled = true;
+    review.append(text('p','Checking POS month…'));
     try {
       const path = 'history/monthly/verification/'+selected+'-01';
       const row = await api(path);
+      review.replaceChildren();
       review.append(text('p',selected+' · '+row.status+' · '+formatVolume(row.total_ml)),
         text('p','Draft: '+formatVolume(row.taproom_ml)+' · Kegs: '+formatVolume(row.distribution_keg_ml)+' · Cans: '+formatVolume(row.distribution_can_ml)),
         text('p','Observed dates: '+(row.first_receipt_day||'None')+' to '+(row.last_receipt_day||'None')),
@@ -965,7 +972,7 @@ function historyVerification(rows=[]) {
           form('Revoke POS verification',[field('Confirm revocation','confirm','checkbox',false)],'Revoke verification',f=>{
             if (!f.confirm.checked) throw new Error('Confirm revocation first.');
             return api(path,'DELETE',{});
-          }));
+          },{feedback,afterSave:()=>loadReview(true)}));
       } else if (row.can_verify) {
         const reportFields = [
           field('External report evidence (at least 10 characters)','note','text'),
@@ -992,7 +999,7 @@ function historyVerification(rows=[]) {
           if (!result.can_verify) throw new Error('Report differs from observed totals or receipt diagnostics remain.');
           return api(path,'PUT',{fingerprint:row.fingerprint,note:f.note.value.trim(),
             confirmed_complete:true,external_report});
-        });
+        },{feedback,afterSave:()=>loadReview(true)});
         const compare=el('button',{type:'button',textContent:'Compare external report',onclick:async()=>{
           compare.disabled=true;
           try {
@@ -1007,19 +1014,19 @@ function historyVerification(rows=[]) {
         approval.addEventListener('input',()=>comparison.replaceChildren());
         review.append(approval,comparison);
       } else {
-        review.append(text('p','Cannot verify: complete the sync and resolve receipt diagnostics.'));
+        review.append(text('p','Cannot verify: complete the sync and resolve receipt diagnostics.'),text('p','Independent verification is blocked until the issues below are resolved. No approval has been recorded.'));
         const reasons={month_in_progress:'Month is still in progress',sync_before_month_end:'POS sync has not reached month end',invalid_receipts:'Invalid receipts require attention',unmapped_lines:'Map or ignore the unmapped products',invalid_lines:'Invalid receipt quantities require attention'};
         for(const reason of row.verification_blockers??[]) review.append(text('p',reasons[reason]??reason));
         if(row.unmapped_lines) review.append(el('button',{type:'button',textContent:'Open POS mappings',onclick:()=>render('POS mappings')}));
       }
-    } catch (error) { review.append(text('p',error.message)); }
+    } catch (error) { review.replaceChildren(text('p',error.message));if(preserveFeedback)throw error; }
     finally { button.disabled=false; }
-  }});
+  }
   const section=el('section',{className:'editor pos-verification',id:'pos-verification'},text('h3','Verify historical POS coverage'),
     text('p','Eligible completed POS months are reconciled automatically and can contribute to forecasting. Independent report verification is optional. All observed sales remain visible.'),
     text('p','Open Loyverse Back Office and obtain independent net unit totals for the completed month, across all stores and mapped beer channels, excluding cancelled receipts and subtracting refunds.'),
     text('p','Choose a month to review its reconciliation status. For optional independent verification, enter the report totals, compare, then approve. The current month cannot be verified until it ends.'),
-    el('div',{className:'fields'},month),button,review);
+    el('div',{className:'fields'},month),button,review,feedback);
   if(pending.length) section.insertBefore(el('div',{className:'verification-months'},
     text('strong','Months available for review: '),...pending.map(r=>el('button',{type:'button',textContent:r.month.slice(0,7),onclick:()=>{
       monthInput.value=r.month.slice(0,7);button.click();
