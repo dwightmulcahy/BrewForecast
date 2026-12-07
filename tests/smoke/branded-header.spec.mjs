@@ -9,9 +9,8 @@ test('branded header exposes grouped navigation and About on desktop and mobile'
   await expect(header.locator('.brand img')).toHaveAttribute('src','./favicon.svg');
   await expect(header.getByRole('heading',{name:'BrewForecast'})).toBeVisible();
   await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href','./favicon.svg');
-  await expect(nav.locator('details.active summary')).toHaveText('Planning');
-  await expect(nav.getByRole('button',{name:'Overview',exact:true})).toHaveAttribute('aria-pressed','false');
-  await nav.getByRole('button',{name:'Overview',exact:true}).click();
+  await expect(nav.locator('details.active')).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'Brewery overview',exact:true})).toBeVisible();
   await expect(nav.getByRole('button',{name:'Overview',exact:true})).toHaveAttribute('aria-pressed','true');
   for(const [label,names] of [
     ['Planning',['Forecasts','Production']],

@@ -19,6 +19,7 @@ test('exclude non-beer without selecting beer or volume', async ({page}) => {
     return route.fulfill({json:{}});
   });
   await page.goto('/');
+  await openView(page,'Forecasts');
   await expect(page.getByText('1 unmapped POS variants.')).toBeVisible();
   await openView(page,'POS mappings');
   await page.getByRole('button',{name:'Not a beer',exact:true}).click();
