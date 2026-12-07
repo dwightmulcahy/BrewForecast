@@ -44,7 +44,9 @@ def test_external_pos_report(tmp_path):
         assert client.put(url,headers=HEADERS,json=approval).status_code == 422
         assert client.get(url).json()["status"] == "unverified"
         approval["external_report"] = report
-        assert client.put(url,headers=HEADERS,json=approval).json()["status"] == "complete"
+        verified = client.put(url,headers=HEADERS,json=approval).json()
+        assert verified["status"] == "complete"
+        assert verified["confidence"] == "independently_verified"
         with connection(path) as db:
             assert db.execute("SELECT COUNT(*) FROM stock_events").fetchone()[0] == 0
             assert db.execute("SELECT COUNT(*) FROM pos_records").fetchone()[0] == 2

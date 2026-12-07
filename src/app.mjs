@@ -226,7 +226,7 @@ async function overview() {
   ]);
   const currentMonth=forecast.as_of.slice(0,7)+'-01';
   const month=history.rows.find(r=>r.month===currentMonth);
-  const previous=history.rows.filter(r=>r.month<currentMonth&&r.status==='complete').at(-1);
+  const previous=history.rows.filter(r=>r.month<currentMonth&&['complete','reconciled'].includes(r.status)).at(-1);
   const groups=['draft','can'].map(type=>{
     const rows=stock.stocks.filter(r=>r.stock_type===type&&r.physical_pool!==false);
     const known=rows.filter(r=>r.volume_ml!=null);
@@ -249,7 +249,7 @@ async function overview() {
   const priorities=el('section',{className:'command-panel command-priorities'},text('h3','Supply priorities'),
     ...(due.length?due.map(r=>el('article',{className:'priority-row'},el('div',{},text('strong',r.name+' · '+r.stock_type),text('p','Projected stockout: '+(r.stockout_date??'Unavailable')+' · Supply by: '+(r.brew_date??'Unavailable')),text('p',r.provisional?'Provisional':'History may be partial')),text('span',r.supply_type==='purchased'?'Order now':'Brew now'))):[text('p','No urgent modeled stock types; insufficient history does not imply adequate stock.')]),
     el('details',{},text('summary','Supply details'),table(['Beer','Stock type','Stockout','Supply by','Confidence'],due.map(r=>[r.name,r.stock_type,r.stockout_date,r.brew_date,r.provisional?'Provisional':'History may be partial']))));
-  const rows=history.rows.filter(r=>r.month<currentMonth&&r.status==='complete'&&Number.isFinite(r.total_ml)).slice(-12);
+  const rows=history.rows.filter(r=>r.month<currentMonth&&['complete','reconciled'].includes(r.status)&&Number.isFinite(r.total_ml)).slice(-12);
   const sales=el('section',{className:'command-panel'},text('h3','Monthly sales trend'),text('p','Complete reported months only; current partial month excluded.'),
     ...(rows.length?[forecastGraph([{label:'Observed monthly volume',points:rows.map(r=>({date:r.month,value:displayVolume(r.total_ml)}))}],volumeSymbol(),Math.max(1,Math.round((Date.parse(rows.at(-1).month)-Date.parse(rows[0].month))/86400000)+1))]:[text('p','No complete monthly sales history.')]));
   return [text('h2','Brewery overview'),text('p','As of '+forecast.as_of+' · Costa Rica calendar. Volumes in '+volumeSymbol()+'; sales and physical inventory are independent.'),kpis,priorities,
@@ -887,7 +887,7 @@ async function historicalImport() {
 
 function historyVerification(rows=[]) {
   const month = field('POS month to review','month','month');
-  const pending=rows.filter(r=>r.source==='pos'&&r.status==='unverified');
+  const pending=rows.filter(r=>r.source==='pos'&&['unverified','reconciled'].includes(r.status));
   const latest=pending.at(-1)?.month.slice(0,7);
   const monthInput=month.querySelector('input');
   if(latest) monthInput.value=latest;
@@ -908,6 +908,7 @@ function historyVerification(rows=[]) {
         text('p','Draft: '+formatVolume(row.taproom_ml)+' · Kegs: '+formatVolume(row.distribution_keg_ml)+' · Cans: '+formatVolume(row.distribution_can_ml)),
         text('p','Observed dates: '+(row.first_receipt_day||'None')+' to '+(row.last_receipt_day||'None')),
         text('p','Unmapped lines: '+row.unmapped_lines+' · Invalid lines: '+row.invalid_lines));
+      if(row.status==='reconciled') review.append(text('p','Automatically reconciled. Included in historical forecasting when eligible. Independent verification is optional.'));
       if (row.status==='complete') {
         review.append(text('p',row.confirmed_zero?'Confirmed zero net sales.':'Verified complete month.'),
           text('p',row.verification_note),
@@ -955,17 +956,22 @@ function historyVerification(rows=[]) {
         approval.insertBefore(compare,approval.lastChild);
         approval.addEventListener('input',()=>comparison.replaceChildren());
         review.append(approval,comparison);
-      } else review.append(text('p','Cannot verify: complete the sync and resolve receipt diagnostics.'));
+      } else {
+        review.append(text('p','Cannot verify: complete the sync and resolve receipt diagnostics.'));
+        const reasons={month_in_progress:'Month is still in progress',sync_before_month_end:'POS sync has not reached month end',invalid_receipts:'Invalid receipts require attention',unmapped_lines:'Map or ignore the unmapped products',invalid_lines:'Invalid receipt quantities require attention'};
+        for(const reason of row.verification_blockers??[]) review.append(text('p',reasons[reason]??reason));
+        if(row.unmapped_lines) review.append(el('button',{type:'button',textContent:'Open POS mappings',onclick:()=>render('POS mappings')}));
+      }
     } catch (error) { review.append(text('p',error.message)); }
     finally { button.disabled=false; }
   }});
   const section=el('section',{className:'editor pos-verification',id:'pos-verification'},text('h3','Verify historical POS coverage'),
-    text('p','Verification is only needed for seasonal forecasting and complete-month comparisons. All observed sales are already included in the dashboard.'),
+    text('p','Eligible completed POS months are reconciled automatically and can contribute to forecasting. Independent report verification is optional. All observed sales remain visible.'),
     text('p','Open Loyverse Back Office and obtain independent net unit totals for the completed month, across all stores and mapped beer channels, excluding cancelled receipts and subtracting refunds.'),
-    text('p','Choose a month, click Review POS month, enter the report totals, compare, then approve. The current month cannot be verified until it ends.'),
+    text('p','Choose a month to review its reconciliation status. For optional independent verification, enter the report totals, compare, then approve. The current month cannot be verified until it ends.'),
     el('div',{className:'fields'},month),button,review);
   if(pending.length) section.insertBefore(el('div',{className:'verification-months'},
-    text('strong','Months awaiting verification: '),...pending.map(r=>el('button',{type:'button',textContent:r.month.slice(0,7),onclick:()=>{
+    text('strong','Months available for review: '),...pending.map(r=>el('button',{type:'button',textContent:r.month.slice(0,7),onclick:()=>{
       monthInput.value=r.month.slice(0,7);button.click();
     }}))),month.parentElement===section?month:section.querySelector('.fields'));
   return section;
@@ -979,7 +985,7 @@ function accuracyChart(report) {
   const minimum=Math.min(0,...rows.flatMap(r=>series.map(([key])=>r[key])));
   const errorMax=Math.max(1,...rows.flatMap(r=>series.slice(1).map(([key])=>Math.abs(r[key]-r.actual_ml))));
   return el('details',{className:'editor'},text('summary','Actual versus predicted monthly sales'),
-    text('p','Matched held-out months only; volume and absolute error in '+volumeSymbol()+'.'),
+    text('p','Matched held-out months only; volume and absolute error in '+volumeSymbol()+'. '),
     ...rows.map(r=>el('section',{},text('h4',r.month.slice(0,7)),
       ...series.map(([key,label])=>el('div',{},text('p',label+': '+formatVolume(r[key])),
         el('meter',{min:minimum,max:maximum,value:r[key],ariaLabel:r.month+' '+label}),
@@ -1042,12 +1048,13 @@ async function historicalDashboard() {
   const latestDay=posRows.map(r=>r.last_receipt_day).filter(Boolean).sort().at(-1);
   nodes.push(text('p','Latest POS receipt date: '+(latestDay||'No receipts observed')));
   const pendingCount=rows.filter(r=>r.source==='pos'&&r.status==='unverified').length;
+  const reconciledCount=rows.filter(r=>r.status==='reconciled').length;
   nodes.push(el('div',{className:'editor verification-entry'},text('h3','POS verification'),
-    text('p',pendingCount+' completed POS months awaiting verification. Current-month sales are included automatically.'),
+    text('p',pendingCount+' completed POS months need attention. '+reconciledCount+' automatically reconciled; independent verification is optional.'),
     el('button',{type:'button',className:'primary',textContent:'Review and verify POS months',onclick:async()=>{await showTab('verification');document.getElementById('pos-verification')?.querySelector('input')?.focus();}})));
   if (history.invalid_receipts) nodes.push(text('p','Invalid POS receipts: '+history.invalid_receipts));
   const byMonth = new Map(rows.map(r=>[r.month,r]));
-  const complete = r=>r.status==='complete';
+  const complete = r=>['complete','reconciled'].includes(r.status);
   const source = r=>r.source==='csv'?'Imported CSV':'Loyverse POS';
   const coverage = r=>r.source==='csv'?'Imported month':(r.first_receipt_day||'Unknown')+' to '+(r.last_receipt_day||'Unknown');
   const years = [...new Set(rows.map(r=>r.month.slice(0,4)))].sort();
@@ -1056,7 +1063,7 @@ async function historicalDashboard() {
   const latestRows=rows.filter(r=>r.month.startsWith(latestYear+'-'));
   const currentTotal=latestRows.reduce((sum,r)=>sum+r.total_ml,0);
   const monthToDate=latestRows.filter(r=>r.status==='partial').reduce((sum,r)=>sum+r.total_ml,0);
-  const kpis=[ [latestYear+' observed sales',formatVolume(currentTotal)],['Month to date',formatVolume(monthToDate)],['Months with data',String(rows.length)],['Months to verify',String(pendingCount)] ];
+  const kpis=[ [latestYear+' observed sales',formatVolume(currentTotal)],['Month to date',formatVolume(monthToDate)],['Months with data',String(rows.length)],['Months needing attention',String(pendingCount)] ];
   nodes.unshift(el('div',{className:'analytics-kpis'},...kpis.map(([label,value],i)=>el('div',{className:'analytics-kpi'+(i===3&&pendingCount?' analytics-warning':'')},text('h3',label),text('strong',value)))));
   nodes.push(text('p',rows.length+' months with data · '+formatVolume(total)+' observed net sales'));
   nodes=sections.seasonality;
@@ -1066,31 +1073,32 @@ async function historicalDashboard() {
     const key=year+'-'+String(i+1).padStart(2,'0')+'-01';
     const r=byMonth.get(key);
     if(!r) return text('span','Missing');
-    const label=complete(r)?'Complete':r.status==='partial'?'Month to date':'Unverified';
-    const cell=el('span',{className:'seasonal-cell seasonal-'+(complete(r)?'complete':r.status==='partial'?'mtd':'unverified'),
-      title:label+' · '+formatVolume(r.total_ml)+' · '+source(r)},text('strong',formatVolume(r.total_ml)),...(!complete(r)?[text('small',label)]:[]));
+    const label=r.status==='reconciled'?'Reconciled':r.status==='complete'?(r.source==='csv'?'Imported':r.confidence==='independently_verified'?'Verified':'Complete'):r.status==='partial'?'Month to date':'Needs review';
+    const color=r.status==='reconciled'?'reconciled':complete(r)?'complete':r.status==='partial'?'mtd':'unverified';
+    const cell=el('span',{className:'seasonal-cell seasonal-'+color,
+      title:label+' · '+formatVolume(r.total_ml)+' · '+source(r)},text('strong',formatVolume(r.total_ml)),...(r.source==='pos'?[text('small',label)]:[]));
     cell.style.backgroundColor='color-mix(in srgb, var(--seasonal-color) '+Math.round(12+45*Math.abs(r.total_ml)/peak)+'%, transparent)';
     return cell;
   })]));
   nodes.push(el('section',{className:'editor seasonal-heatmap'},text('h3','Seasonal sales heatmap'),
     text('p','All observed net sales in '+volumeSymbol()+'. Shading indicates absolute volume, not growth. Month to date and unverified months are included but marked separately.'),
-    el('div',{className:'seasonal-legend'},...['Complete','Unverified','Month to date'].map((label,i)=>el('span',{className:'seasonal-'+['complete','unverified','mtd'][i]},label)),text('span','Missing = no data')),heatmap));
+    el('div',{className:'seasonal-legend'},...['Imported / verified','Reconciled','Needs review','Month to date'].map((label,i)=>el('span',{className:'seasonal-'+['complete','reconciled','unverified','mtd'][i]},label)),text('span','Missing = no data')),heatmap));
   nodes=sections.overview;
   const annual=years.map(year=>{
     const group=rows.filter(r=>r.month.startsWith(year+'-'));
     const sum=(predicate)=>group.filter(predicate).reduce((total,r)=>total+r.total_ml,0);
-    return {year,group,complete:sum(complete),unverified:sum(r=>!complete(r)&&r.status!=='partial'),mtd:sum(r=>r.status==='partial'),total:sum(()=>true)};
+    return {year,group,complete:sum(r=>r.status==='complete'),reconciled:sum(r=>r.status==='reconciled'),unverified:sum(r=>!complete(r)&&r.status!=='partial'),mtd:sum(r=>r.status==='partial'),total:sum(()=>true)};
   });
-  const annualScale=Math.max(1,...annual.map(a=>Math.abs(a.complete)+Math.abs(a.unverified)+Math.abs(a.mtd)));
+  const annualScale=Math.max(1,...annual.map(a=>Math.abs(a.complete)+Math.abs(a.reconciled)+Math.abs(a.unverified)+Math.abs(a.mtd)));
   nodes.push(el('section',{className:'editor annual-observed'},text('h3','Annual observed volumes'),
-    text('p','Total includes complete history, unverified POS months and current month to date. Negative net volumes are shown in the table; the chart uses absolute segment lengths.'),
+    text('p','Total includes imported, verified, automatically reconciled, unresolved and current-month observations. Negative net volumes are shown in the table; the chart uses absolute segment lengths.'),
     ...annual.map(a=>el('div',{className:'annual-sales-row'},text('strong',a.year),
-      el('div',{className:'annual-sales-track'},...['complete','unverified','mtd'].map(k=>{
+      el('div',{className:'annual-sales-track'},...['complete','reconciled','unverified','mtd'].map(k=>{
         const segment=el('span',{className:'seasonal-'+k,title:k+': '+formatVolume(a[k])});
         segment.style.width=100*Math.abs(a[k])/annualScale+'%';return segment;
       })),text('strong',formatVolume(a.total)))),
-    el('details',{},text('summary','Annual volume details'),table(['Year','Months with data','Complete volume','Unverified volume','Month to date',...channels.map(c=>c[1]),'Total observed'],annual.map(a=>[
-      a.year,a.group.length,formatVolume(a.complete),formatVolume(a.unverified),formatVolume(a.mtd),
+    el('details',{},text('summary','Annual volume details'),table(['Year','Months with data','Imported / verified volume','Reconciled volume','Needs review volume','Month to date',...channels.map(c=>c[1]),'Total observed'],annual.map(a=>[
+      a.year,a.group.length,formatVolume(a.complete),formatVolume(a.reconciled),formatVolume(a.unverified),formatVolume(a.mtd),
       ...channels.map(c=>formatVolume(a.group.reduce((sum,r)=>sum+r[c[2]],0))),formatVolume(a.total)])))));
   sections.verification.push(historyVerification(rows));
   nodes=sections.comparisons;
@@ -1109,7 +1117,7 @@ async function historicalDashboard() {
       months && previousTotal>0?((currentTotal/previousTotal-1)*100).toFixed(1)+'%':'Unavailable'];
   });
   nodes.push(text('h3','Comparable year-to-date sales'),
-    text('p','Only consecutive complete months from January in both years are compared. Missing or partial months end the comparison.'),
+    text('p','Only consecutive imported, reconciled or verified months from January in both years are compared. Missing or unresolved months end the comparison.'),
     table(['Year','Matched period','Current volume','Prior volume','YTD change'],ytd));
   const previous = row=>byMonth.get(String(Number(row.month.slice(0,4))-1)+row.month.slice(4));
   const yoy = row=> {
@@ -1119,7 +1127,7 @@ async function historicalDashboard() {
   nodes.push(text('h3','Monthly sales and year-over-year comparison'),table(['Month','Source','Status','Observed dates',...channels.map(c=>c[1]),'Total','YoY total'],rows.map(r=>[r.month.slice(0,7),source(r),r.confirmed_zero?'confirmed zero':r.status,coverage(r),...channels.map(c=>formatVolume(r[c[2]])),formatVolume(r.total_ml),yoy(r)])));
   const pairs=rows.filter(r=>complete(r)&&previous(r)&&complete(previous(r)));
   const comparison=el('section',{className:'editor historical-comparison'},text('h3','Matched monthly sales comparison'),
-    text('p','Only complete same-month pairs are shown; volumes in '+volumeSymbol()+'.'));
+    text('p','Only imported, reconciled or verified same-month pairs are shown; volumes in '+volumeSymbol()+'.'));
   if(!pairs.length) comparison.append(text('p','No comparable complete month pairs.'));
   else {
     const min=Math.min(0,...pairs.flatMap(r=>[r.total_ml,previous(r).total_ml]));
@@ -1157,7 +1165,7 @@ async function historicalDashboard() {
       bar.append(half);
     }
     channelChart.append(text('h4',label+' · '+r.status),bar,
-      text('p',channels.map(c=>c[1]+': '+formatVolume(r[c[2]])).join(' · ')));
+      text('p',channels.map(c=>c[1]+': '+(Number.isFinite(r[c[2]])?formatVolume(r[c[2]]):'Unavailable')).join(' · ')));
   }
   nodes.push(channelChart);
   nodes=sections.explore;
@@ -1165,7 +1173,7 @@ async function historicalDashboard() {
   const end=field('Through month','through','month',rows.at(-1).month.slice(0,7));
   const selectedChannel=field('Sales channel','channel','select','total_ml',[['total_ml','All channels'],...channels.map(c=>[c[2],c[1]])]);
   const selectedSource=field('Sales source','source','select','all',[['all','All sources'],['csv','Imported CSV'],['pos','Loyverse POS']]);
-  const selectedCoverage=field('Month coverage','coverage','select','all',[['all','All months'],['complete','Complete only'],['incomplete','Incomplete / unverified only']]);
+  const selectedCoverage=field('Month coverage','coverage','select','all',[['all','All months'],['complete','Imported / reconciled / verified'],['incomplete','Incomplete / needs review'],['reconciled','Automatically reconciled only'],['verified','Independently verified only']]);
   const filteredOutput=el('div',{});
   let displayed=[], channel='total_ml';
   const download=el('button',{type:'button',textContent:'Export filtered CSV',onclick:()=>{
@@ -1185,7 +1193,7 @@ async function historicalDashboard() {
     const selectedMonthCoverage=selectedCoverage.querySelector('select').value;
     channel=selectedChannel.querySelector('select').value;
     displayed=rows.filter(r=>(!from||r.month.slice(0,7)>=from)&&(!through||r.month.slice(0,7)<=through)&&(selected==='all'||r.source===selected)&&
-      (selectedMonthCoverage==='all'||(selectedMonthCoverage==='complete'?complete(r):!complete(r))));
+      (selectedMonthCoverage==='all'||(selectedMonthCoverage==='complete'?complete(r):selectedMonthCoverage==='reconciled'?r.status==='reconciled':selectedMonthCoverage==='verified'?r.confidence==='independently_verified':!complete(r))));
     download.disabled=!displayed.length;
     if(!displayed.length) {
       filteredOutput.replaceChildren(text('p','No months match the selected filters.'));
