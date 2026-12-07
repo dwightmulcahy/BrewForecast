@@ -1015,6 +1015,21 @@ async function historicalDashboard() {
     return !prior || !complete(row) || !complete(prior) || prior.total_ml<=0 ? 'Not comparable' : ((row.total_ml/prior.total_ml-1)*100).toFixed(1)+'%';
   };
   nodes.push(text('h3','Monthly sales and year-over-year comparison'),table(['Month','Source','Status','Observed dates',...channels.map(c=>c[1]),'Total','YoY total'],rows.map(r=>[r.month.slice(0,7),source(r),r.confirmed_zero?'confirmed zero':r.status,coverage(r),...channels.map(c=>liters(r[c[2]])),liters(r.total_ml),yoy(r)])));
+  const pairs=rows.filter(r=>complete(r)&&previous(r)&&complete(previous(r)));
+  const comparison=el('section',{className:'editor historical-comparison'},text('h3','Matched monthly sales comparison'),
+    text('p','Only complete same-month pairs are shown; volumes in liters.'));
+  if(!pairs.length) comparison.append(text('p','No comparable complete month pairs.'));
+  else {
+    const min=Math.min(0,...pairs.flatMap(r=>[r.total_ml,previous(r).total_ml]));
+    const max=Math.max(1,...pairs.flatMap(r=>[r.total_ml,previous(r).total_ml]));
+    for(const r of pairs) {
+      const prior=previous(r), label=r.month.slice(0,7);
+      comparison.append(el('section',{},text('h4',label),
+        text('p','Current: '+liters(r.total_ml)),el('meter',{min,max,value:r.total_ml,ariaLabel:label+' current matched volume'}),
+        text('p','Prior year: '+liters(prior.total_ml)),el('meter',{min,max,value:prior.total_ml,ariaLabel:label+' prior matched volume'})));
+    }
+  }
+  nodes.push(comparison);
   const diagnosticRows = rows.map(r=>r.pos_observation || (r.source==='pos'?r:null)).filter(Boolean);
   if (diagnosticRows.length) nodes.push(text('h3','POS receipt diagnostics'),table(['Month','Observed net POS volume','Unmapped lines','Invalid lines'],diagnosticRows.map(r=>[r.month.slice(0,7),liters(r.total_ml),r.unmapped_lines,r.invalid_lines])));
   const minimum = Math.min(0,...rows.map(r=>r.total_ml));
