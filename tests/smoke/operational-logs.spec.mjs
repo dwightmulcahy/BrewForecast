@@ -1,3 +1,4 @@
+import {openView} from './navigation.mjs';
 import { test, expect } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 
@@ -15,7 +16,7 @@ test('operational logs support safe browsing and bounded export', async ({page})
       available:!unavailable,malformed:1,truncated:true,next_offset:offset?null:100}});
   });
   await page.goto('/');
-  await page.getByRole('button',{name:'Logs',exact:true}).click();
+  await openView(page,'Logs');
   await expect(page.getByText('job result',{exact:true})).toBeVisible();
   await page.getByLabel('Live refresh').uncheck();
   await page.getByLabel('Log source').selectOption('worker');

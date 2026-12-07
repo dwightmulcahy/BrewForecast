@@ -1,3 +1,4 @@
+import {openView} from './navigation.mjs';
 import { test, expect } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 
@@ -19,10 +20,10 @@ test('exclude non-beer without selecting beer or volume', async ({page}) => {
   });
   await page.goto('/');
   await expect(page.getByText('1 unmapped POS variants.')).toBeVisible();
-  await page.getByRole('button',{name:'POS mappings',exact:true}).click();
+  await openView(page,'POS mappings');
   await page.getByRole('button',{name:'Not a beer',exact:true}).click();
   await expect(page.getByText('Not a beer · Excluded from forecasts')).toBeAttached();
-  await page.getByRole('button',{name:'Forecasts',exact:true}).click();
+  await openView(page,'Forecasts');
   await expect(page.getByRole('heading',{name:'Demand forecasts'})).toBeVisible();
   await expect(page.getByText('1 unmapped POS variants.')).toHaveCount(0);
   const coverage = await page.coverage.stopJSCoverage();

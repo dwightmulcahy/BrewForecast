@@ -1,3 +1,4 @@
+import {openView} from './navigation.mjs';
 import {test,expect} from '@playwright/test';
 import {mkdir,writeFile} from 'node:fs/promises';
 test('accuracy charts show aligned actuals predictions and errors',async ({page})=>{
@@ -13,7 +14,7 @@ test('accuracy charts show aligned actuals predictions and errors',async ({page}
     return route.fulfill({json:{as_of:'2026-12-06',forecasts:[],unmapped_variants:[]}});
   });
   await page.goto('/');
-  await page.getByRole('button',{name:'Historical sales',exact:true}).click();
+  await openView(page,'Historical sales');
   await page.getByText('Actual versus predicted monthly sales',{exact:true}).click();
   await expect(page.getByText('Actual: 10.00 L',{exact:true})).toBeVisible();
   await expect(page.getByText('Absolute error: 0.50 L',{exact:true})).toBeVisible();

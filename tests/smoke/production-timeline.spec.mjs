@@ -1,3 +1,4 @@
+import {openView} from './navigation.mjs';
 import {test,expect} from '@playwright/test';
 import {mkdir,writeFile} from 'node:fs/promises';
 
@@ -13,7 +14,7 @@ test('equipment schedule shows inclusive reservations, overlap and historical pl
     return route.fulfill({json:{forecasts:[],unmapped_variants:[],as_of:'2026-12-06'}});
   });
   await page.goto('/');
-  await page.getByRole('button',{name:'Production',exact:true}).click();
+  await openView(page,'Production');
   await page.getByLabel('Schedule start').fill('2026-12-06');
   await page.getByLabel('Schedule days').selectOption('14');
   await expect(page.getByText('Schedule window: 2026-12-06 to 2026-12-19')).toBeVisible();

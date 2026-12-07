@@ -1,3 +1,4 @@
+import {openView} from './navigation.mjs';
 import { test, expect } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 
@@ -22,7 +23,7 @@ test('historical import requires a current successful preview', async ({page}) =
     return route.fulfill({json:{forecasts:[],unmapped_variants:[]}});
   });
   await page.goto('/');
-  await page.getByRole('button',{name:'Historical import',exact:true}).click();
+  await openView(page,'Historical import');
   const source=page.getByLabel('Historical CSV or TSV');
   const file=page.getByLabel('Historical sales file');
   const preview=page.getByRole('button',{name:'Preview import'});

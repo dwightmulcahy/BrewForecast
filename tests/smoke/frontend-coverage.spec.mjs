@@ -1,3 +1,4 @@
+import {openView} from './navigation.mjs';
 import { test, expect } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 
@@ -47,7 +48,7 @@ test('dashboard coverage across operational workflows', async ({page}) => {
     if(path==='about') data={started_at:'2026-12-04T00:00:00Z'};
     await route.fulfill({json:data});
   });
-  const tab=async (name, heading)=>{await page.getByRole('button',{name,exact:true}).click();await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible();};
+  const tab=async (name, heading)=>{await openView(page,name);await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible();};
   await page.route('**/changelog.json',route=>route.fulfill({json:{current:'1.2.0',repository:'dwightmulcahy/BrewForecast',releases:[{version:'1.2.0',date:'2026-12-04',sections:[{type:'breaking',title:'Changes',items:[{text:'Example <change> (#21)'}]}],internal:2},{version:'1.1.0',sections:[],internal:1}]}}));
   await page.addInitScript(()=>localStorage.setItem('brewforecast.seenVersion','1.2.0'));
   await page.goto('/');
