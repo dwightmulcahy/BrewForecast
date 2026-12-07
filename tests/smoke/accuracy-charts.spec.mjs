@@ -16,6 +16,14 @@ test('accuracy charts show aligned actuals predictions and errors',async ({page}
   await page.goto('/');
   await openView(page,'Historical sales');
   await page.getByRole('tab',{name:'Forecast Accuracy'}).click();
+  const chart=page.getByRole('group',{name:'Actual versus predicted monthly sales trend'});
+  await expect(chart).toBeVisible();
+  const point=chart.getByRole('button',{name:'Actual · January 2025 · 10.00 L'});
+  await point.focus();
+  await expect(page.getByRole('tooltip').filter({hasText:'Actual · January 2025 · 10.00 L'})).toBeVisible();
+  await point.press('Escape');
+  const errorChart=page.getByRole('group',{name:'Monthly absolute forecast error trend'});
+  await expect(errorChart.getByRole('button',{name:'Historical seasonal error · January 2025 · 0.50 L'})).toBeVisible();
   await page.getByText('Actual versus predicted monthly sales',{exact:true}).click();
   await expect(page.getByText('Actual: 10.00 L',{exact:true})).toBeVisible();
   await expect(page.getByText('Absolute error: 0.50 L',{exact:true})).toBeVisible();
