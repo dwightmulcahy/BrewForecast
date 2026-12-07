@@ -245,32 +245,45 @@ async function overview() {
 }
 
 function beerCommandCards(rows, onRecord = null) {
-  const ordered=[...rows].sort((a,b)=>Number(b.status==='brew_now')-Number(a.status==='brew_now')||(a.stockout_date??'9999').localeCompare(b.stockout_date??'9999'));
-  const chart=el('section',{className:'command-panel command-selected'});
+  const counted=f=>Number.isFinite(f.stock_ml);
+  const ordered=[...rows].sort((a,b)=>Number(counted(b))-Number(counted(a))||Number(b.status==='brew_now')-Number(a.status==='brew_now')||(a.stockout_date??'9999').localeCompare(b.stockout_date??'9999'));
+  const chart=el('section',{className:'command-panel command-selected',hidden:true});
+  const cards=el('div',{className:'command-beers compact-beers'});
+  const pending=el('div',{className:'uncounted-pools'});
   const buttons=[];
+  const supply=f=>f.supply_type==='purchased'?'Purchased beer':['brewed','house_brewed'].includes(f.supply_type)?'House production':'Supply type not confirmed';
   const select=(f,index)=>{
     buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
+    chart.hidden=false;
     chart.replaceChildren(text('h3',f.name+' · Depletion forecast'),
-      text('p',(f.supply_type==='purchased'?'Order by: ':'Brew by: ')+(f.brew_date??'Unavailable')),
+      text('p',(f.supply_type==='purchased'?'Order by: ':'Brew by: ')+(f.brew_date??'Unavailable')+' · '+supply(f)+(f.provisional?' · Provisional forecast':'')),
       ...(onRecord?[el('button',{type:'button',className:'command-action',textContent:'Record stock count',onclick:()=>onRecord(f)})]:[]),depletionChart(f));
   };
   ordered.forEach((f,index)=>{
     const draft=f.stock_type==='draft';
     const divisor=draft?f.keg_ml:f.can_ml;
-    const quantity=f.stock_ml==null?'Not counted':Number.isFinite(divisor)&&divisor>0?(f.stock_ml/divisor).toFixed(draft?1:0)+(draft?' sixtels':' cans equivalent'):liters(f.stock_ml);
-    const state=f.stock_ml==null?'unknown':f.stock_ml<0||f.status==='brew_now'?'critical':f.provisional||!Number.isFinite(f.days_remaining)?'unknown':'modeled';
-    const days=Number.isFinite(f.days_remaining)?f.days_remaining+' days':'Days unavailable';
     const label=f.shared_keg_inventory?'Shared draft / on-demand cans':draft?'Draft':'Packaged cans';
-    const graphic=el('span',{className:'command-keg',ariaHidden:'true'},el('span',{className:'command-keg-symbol',textContent:draft?'▤':'▥'}));
-    const button=el('button',{type:'button',className:'command-beer '+state,ariaPressed:'false',ariaLabel:'Select '+f.name+' '+label},
-      graphic,el('span',{className:'command-beer-copy'},text('strong',f.name),text('small',label),text('b',quantity),text('small',days),
-        text('small',f.supply_type==='purchased'?'Purchased beer':f.supply_type==='brewed'?'House production':'Supply type not confirmed'),text('small',f.provisional?'Provisional forecast':(f.status??'unavailable').replaceAll('_',' '))));
+    const known=counted(f);
+    const quantity=known?(Number.isFinite(divisor)&&divisor>0?(f.stock_ml/divisor).toFixed(draft?1:0)+(draft?' sixtels':' cans equivalent'):liters(f.stock_ml)):'Not counted';
+    const state=!known?'unknown':f.stock_ml<0||f.status==='brew_now'?'critical':f.provisional||!Number.isFinite(f.days_remaining)?'unknown':'modeled';
+    const days=Number.isFinite(f.days_remaining)?Number(f.days_remaining.toFixed(1))+' days':'Days unavailable';
+    const button=el('button',{type:'button',className:known?'command-beer compact-beer '+state:'uncounted-pool',ariaPressed:'false',ariaLabel:'Select '+f.name+' '+label},
+      ...(known?[el('span',{className:'command-beer-copy'},text('strong',f.name),text('small',label),text('b',quantity),
+        text('small',days),text('small',state==='critical'?'Action required':f.provisional?'Provisional':!Number.isFinite(f.days_remaining)?'Forecast unavailable':'Modeled forecast'),
+        ...(f.supply_type==='purchased'?[text('small','Purchased beer')]:[]))]:
+        [el('span',{},text('strong',f.name),text('small',label)),text('small','Not counted · Days unavailable')]));
     button.addEventListener('click',()=>select(f,index));
     buttons.push(button);
+    (known?cards:pending).append(button);
   });
-  if(ordered.length)select(ordered[0],0);
-  return el('section',{className:'command-section'},text('h3','Beer inventory & depletion'),text('p','Select a physical stock pool to inspect the forecast. Keg icons identify stock format, not tank fill percentage.'),
-    ...(buttons.length?[el('div',{className:'command-beers'},...buttons),chart]:[text('p','No beer stock pools available.')]));
+  const countedTotal=cards.childElementCount, unknownTotal=pending.childElementCount;
+  const missing=el('details',{className:'editor uncounted-section'},text('summary',unknownTotal+' uncounted stock '+(unknownTotal===1?'pool':'pools')),
+    text('p','No physical count recorded. Expand and select a pool to inspect details'+(onRecord?' or record a count.':'. Use Inventory to record counts.') ),pending);
+  if(countedTotal)select(ordered[0],0);
+  return el('section',{className:'command-section'},text('h3','Beer inventory & depletion'),
+    text('p',countedTotal+' counted stock '+(countedTotal===1?'pool':'pools')+' · '+unknownTotal+' uncounted. Select a pool to inspect its forecast.'),
+    ...(countedTotal?[cards]:[text('p',ordered.length?'No counted stock pools. Expand the uncounted list to select a pool.':'No beer stock pools available.')]),
+    ...(unknownTotal?[missing]:[]),chart);
 }
 
 function forecastGraph(series, unit, horizon, {monthly=false}={}) {
