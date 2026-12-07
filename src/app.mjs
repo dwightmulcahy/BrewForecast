@@ -1143,7 +1143,7 @@ async function historicalDashboard() {
       bar.append(half);
     }
     channelChart.append(text('h4',label+' · '+r.status),bar,
-      text('p',channels.map(c=>c[1]+': '+liters(r[c[2]])).join(' · ')));
+      text('p',channels.map(c=>c[1]+': '+(Number.isFinite(r[c[2]])?liters(r[c[2]]):'Unavailable')).join(' · ')));
   }
   nodes.push(channelChart);
   nodes=sections.explore;
