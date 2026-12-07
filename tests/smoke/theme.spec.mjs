@@ -1,3 +1,4 @@
+import {openView} from './navigation.mjs';
 import {test,expect} from '@playwright/test';
 import {mkdir,writeFile} from 'node:fs/promises';
 test('explicit theme persists and system follows browser preference',async({page})=>{
@@ -18,7 +19,13 @@ test('explicit theme persists and system follows browser preference',async({page
   await expect(theme).toHaveValue('dark');
   await page.emulateMedia({colorScheme:'light'});
   await expect(page.locator('html')).toHaveCSS('color-scheme','dark');
+  await openView(page,'Historical sales');
+  const selected=page.getByRole('tab',{selected:true});
+  await expect(selected).toHaveCSS('background-color','rgb(127, 176, 224)');
+  await expect(selected).toHaveCSS('color','rgb(11, 16, 21)');
   await theme.selectOption('system');
+  await expect(selected).toHaveCSS('background-color','rgb(47, 93, 138)');
+  await expect(selected).toHaveCSS('color','rgb(255, 255, 255)');
   await expect(page.locator('html')).toHaveCSS('color-scheme','light');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
   await page.evaluate(()=>localStorage.setItem('brewforecast.theme','invalid'));
