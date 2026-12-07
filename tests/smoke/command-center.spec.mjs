@@ -29,6 +29,10 @@ test('command center selects physical stock pools and preserves unknown data',as
   await expect(page.getByText('10 cans equivalent',{exact:true})).toBeVisible();
   await expect(page.getByText('Purchased beer',{exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Demo lager · Depletion forecast'})).toBeVisible();
+  await expect(page.locator('.compact-beer')).toHaveCount(2);
+  await expect(page.locator('.uncounted-section')).not.toHaveAttribute('open','');
+  await expect(page.getByRole('button',{name:'Select Demo stout Draft',includeHidden:true})).toBeHidden();
+  await page.getByText('1 uncounted stock pool',{exact:true}).click();
   await page.getByRole('button',{name:'Select Demo stout Draft'}).click();
   await expect(page.getByRole('heading',{name:'Demo stout · Depletion forecast'})).toBeVisible();
   await expect(page.getByRole('button',{name:'Select Demo stout Draft'})).toContainText('Days unavailable');
