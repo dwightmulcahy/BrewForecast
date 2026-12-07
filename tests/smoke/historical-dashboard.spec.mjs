@@ -100,8 +100,8 @@ test('historical dashboard displays actual imported volumes and comparable month
   await expect(stacks.getByRole('heading',{name:'2026-03 · partial'})).toBeVisible();
   await expect(stacks.locator('[title="Distribution cans: 0.35 L"]')).toHaveCount(1);
   await expect(comparison.locator('meter')).toHaveCount(4);
-  await expect(heatmap.locator('.seasonal-mtd')).toContainText('5.36 L');
-  await expect(heatmap.locator('.seasonal-mtd')).toContainText('Month to date');
+  await expect(heatmap.locator('.seasonal-cell.seasonal-mtd')).toContainText('5.36 L');
+  await expect(heatmap.locator('.seasonal-cell.seasonal-mtd')).toContainText('Month to date');
   const annual=page.locator('.annual-observed');
   const annual2026=annual.getByRole('row').filter({has:page.getByRole('cell',{name:'2026',exact:true})});
   await expect(annual2026.getByRole('cell').nth(4)).toHaveText('5.36 L');
