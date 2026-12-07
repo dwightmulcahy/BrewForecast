@@ -1478,7 +1478,7 @@ const groups = [
 ];
 const viewButton = name => el('button',{type:'button',className:'nav-view',textContent:name==='Overview'?'Dashboard':name,onclick:()=>{
   for(const group of nav.querySelectorAll('details')) group.open=false;
-  render(name);
+  render(name,false,true);
 }});
 nav.append(viewButton('Overview'));
 for(const [label,names] of groups){
@@ -1501,7 +1501,7 @@ nav.addEventListener('keydown',event=>{
     if(opened){opened.open=false;opened.querySelector('summary').focus();}
   }
 });
-async function render(name, keepStatus = false) {
+async function render(name, keepStatus = false, focusWorkspace = false) {
   current = name;
   if(name!=='Historical sales'&&location.hash.startsWith('#historical-'))window.history.replaceState(null,'',location.pathname+location.search);
   const token = ++generation;
@@ -1511,7 +1511,14 @@ async function render(name, keepStatus = false) {
   if (!keepStatus) status.textContent = '';
   try {
     const nodes = await views[name]();
-    if (token === generation) panel.replaceChildren(...nodes);
+    if (token === generation) {
+      panel.replaceChildren(...nodes);
+      if(focusWorkspace){
+        const heading=panel.querySelector('h2');
+        if(heading){heading.setAttribute('tabindex','-1');heading.focus();}
+        else {panel.setAttribute('tabindex','-1');panel.focus();}
+      }
+    }
   } catch (error) {
     if (token === generation) panel.replaceChildren(el('p',{className:'warning',textContent:error.message}));
   }
