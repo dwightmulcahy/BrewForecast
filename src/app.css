@@ -134,3 +134,26 @@ dialog.about .about-brand h2 { margin:0; font-size:24px; }
 
 .schedule-axis { position:relative; height:28px; margin-block:8px; border-bottom:1px solid var(--accent); }
 .schedule-axis span { position:absolute; font-size:11px; white-space:nowrap; }
+
+/* Historical sales: compact cells and explicit coverage status. */
+.seasonal-complete { --seasonal-color:#25956b; }
+.seasonal-unverified { --seasonal-color:#ca8a04; }
+.seasonal-mtd { --seasonal-color:#3b82f6; }
+.seasonal-heatmap table { table-layout:fixed; min-width:760px; }
+.seasonal-heatmap th,.seasonal-heatmap td { padding:4px; text-align:center; white-space:normal; }
+.seasonal-heatmap th:first-child { width:54px; }
+.seasonal-cell { display:flex; flex-direction:column; justify-content:center; min-height:48px; padding:4px 1px; border-radius:5px; font-size:clamp(.68rem,1vw,.85rem); font-variant-numeric:tabular-nums; }
+.seasonal-cell small { font-size:.65rem; }
+.seasonal-legend { display:flex; flex-wrap:wrap; gap:8px; font-size:.8rem; }
+.seasonal-legend span { padding:3px 8px; border-radius:4px; background:color-mix(in srgb,var(--seasonal-color,var(--line)) 25%,transparent); }
+.annual-sales-row { display:grid; grid-template-columns:3rem minmax(0,1fr) minmax(6rem,auto); align-items:center; gap:10px; margin:8px 0; font-variant-numeric:tabular-nums; }
+.annual-sales-track { display:flex; height:20px; background:var(--bg); border-radius:4px; overflow:hidden; }
+.annual-sales-track span { background:var(--seasonal-color); }
+.verification-months { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin-bottom:12px; }
+
+/* Analytics workspace */
+.analytics-heading h2{margin:0;font-size:1.6rem;letter-spacing:-.025em}.analytics-heading p{margin:4px 0 14px;color:var(--muted)}
+.analytics-tabs{display:flex;flex-wrap:wrap;gap:6px;padding:6px;background:var(--panel);border:1px solid var(--line);border-radius:10px;margin:12px 0}.analytics-tabs button{font:inherit;font-size:.9rem;color:var(--muted);background:transparent;border:0;border-radius:6px;padding:10px 14px;cursor:pointer;min-height:44px}.analytics-tabs button[aria-selected=true]{background:#244b39;color:#fff;font-weight:650}.analytics-tabs button:hover:not([aria-selected=true]){background:var(--bg);color:var(--ink)}
+.analytics-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:12px 0}.analytics-kpi{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:16px;min-width:0}.analytics-kpi h3{font-size:.85rem;color:var(--muted);margin:0 0 6px}.analytics-kpi strong{font-size:1.6rem;letter-spacing:-.04em;font-variant-numeric:tabular-nums}.analytics-warning strong{color:var(--warning)}
+.analytics-content{min-width:0}.analytics-content>.editor{margin:12px 0}.analytics-content .verification-entry{border-inline-start:4px solid var(--warning)}.analytics-content .annual-observed details{margin-top:12px}.analytics-factor-chart{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:4px;margin:12px 0 24px;text-align:center}.analytics-factor-chart small{font-size:.65rem}.analytics-factor-track{height:100px;display:flex;align-items:flex-end;background:var(--bg);border-radius:4px;overflow:hidden}.analytics-factor-bar{background:#438767;width:100%;border-radius:4px 4px 0 0}
+@media(max-width:800px){.analytics-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.analytics-tabs button{flex:1 1 auto;padding:8px}}@media(max-width:400px){.analytics-kpi{padding:10px}.analytics-kpi strong{font-size:1.25rem}.analytics-factor-chart{grid-template-columns:repeat(6,minmax(0,1fr))}}
