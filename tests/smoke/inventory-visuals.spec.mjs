@@ -4,7 +4,7 @@ import {mkdir,writeFile} from 'node:fs/promises';
 test('stock visuals retain unknown and negative balances and original units',async ({page})=>{
   await page.coverage.startJSCoverage({resetOnNavigation:false});
   const beers=[{id:1,name:'Test IPA',active:true},{id:2,name:'Test lager',active:true}];
-  const stocks=[{beer_id:1,name:'Test IPA',stock_type:'draft',volume_ml:-1000,keg_ml:19558,manual_delta_ml:0,pos_consumed_ml:2000},{beer_id:1,name:'Test IPA',stock_type:'can',volume_ml:null},{beer_id:2,name:'Test lager',stock_type:'draft',volume_ml:1000,keg_ml:19558,manual_delta_ml:1000,pos_consumed_ml:0},{beer_id:2,name:'Test lager',stock_type:'can',volume_ml:5000,manual_delta_ml:0,pos_consumed_ml:0}];
+  const stocks=[{beer_id:1,name:'Synthetic nonphysical cans',stock_type:'can',volume_ml:9000,physical_pool:false},{beer_id:1,name:'Test IPA',stock_type:'draft',volume_ml:-1000,keg_ml:19558,manual_delta_ml:0,pos_consumed_ml:2000},{beer_id:1,name:'Test IPA',stock_type:'can',volume_ml:null},{beer_id:2,name:'Test lager',stock_type:'draft',volume_ml:1000,keg_ml:19558,manual_delta_ml:1000,pos_consumed_ml:0},{beer_id:2,name:'Test lager',stock_type:'can',volume_ml:5000,manual_delta_ml:0,pos_consumed_ml:0}];
   const event={beer_id:1,stock_type:'draft',occurred_at:'2026-12-06T12:00:00Z',note:'Synthetic',volume_ml:19558,kind:'count',original_quantity:'1',original_unit:'sixtel'};
   await page.route('**/api/**',route=>{
     const path=new URL(route.request().url()).pathname;
@@ -17,6 +17,9 @@ test('stock visuals retain unknown and negative balances and original units',asy
   await page.goto('/');
   await openView(page,'Inventory');
   await expect(page.getByRole('button',{name:'Select Test IPA Draft'})).toBeVisible();
+  await expect(page.getByRole('button',{name:/Select Synthetic nonphysical cans/})).toHaveCount(0);
+  await page.getByRole('button',{name:'Select Test IPA Draft'}).click();
+  await expect(page.getByRole('button',{name:'Select Test IPA Draft'})).toContainText('-0.1 sixtels');
   await page.getByRole('button',{name:'Select Test lager Packaged cans'}).click();
   await expect(page.getByRole('heading',{name:'Test lager · Depletion forecast'})).toBeVisible();
   await page.getByRole('button',{name:'Record stock count'}).click();
@@ -25,6 +28,7 @@ test('stock visuals retain unknown and negative balances and original units',asy
   await expect(entry.getByLabel('Stock type',{exact:true})).toHaveValue('can');
   await expect(entry.getByLabel('Event',{exact:true})).toHaveValue('count');
   await expect(entry.getByLabel('Quantity',{exact:true})).toHaveValue('');
+  await expect(entry.getByLabel('Quantity',{exact:true})).toBeFocused();
   await expect(page.getByText('Negative balance',{exact:true})).toBeVisible();
   await expect(page.getByText('Unknown stock',{exact:true})).toBeVisible();
   await expect(page.getByText('Counted balance',{exact:true})).toHaveCount(2);
