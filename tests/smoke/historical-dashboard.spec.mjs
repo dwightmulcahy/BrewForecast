@@ -123,7 +123,7 @@ test('historical dashboard displays actual imported volumes and comparable month
   const annual=page.locator('.annual-observed');
   await annual.getByText('Annual volume details').click();
   const annual2026=annual.getByRole('row').filter({has:page.getByRole('cell',{name:'2026',exact:true})});
-  await expect(annual2026.getByRole('cell').nth(4)).toHaveText('5.36 L');
+  await expect(annual2026.getByRole('cell').nth(5)).toHaveText('5.36 L');
   await expect(annual2026.getByRole('cell').last()).toHaveText('15.36 L');
   await expect(page.getByText('Latest POS receipt date: 2026-03-05')).toBeVisible();
   await page.getByRole('button',{name:'Review and verify POS months'}).click();
