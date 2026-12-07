@@ -170,3 +170,13 @@ dialog.about .about-brand h2 { margin:0; font-size:24px; }
 .settings-card h4 { margin:0; }
 .settings-card p { flex:1; }
 .settings-card button { min-height:44px; }
+
+.batch-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:12px; align-items:start; }
+.batch-card { margin:0; }
+.batch-heading { display:flex; align-items:start; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+.batch-heading h4 { margin:0; }
+.batch-stages { display:flex; flex-wrap:wrap; gap:6px; list-style:none; padding:0; margin:12px 0; }
+.batch-stages li { border:1px solid var(--line); border-radius:6px; padding:5px 8px; color:var(--muted); font-size:.8rem; }
+.batch-stages .batch-past { border-color:var(--accent); color:var(--ink); }
+.batch-stages .batch-current { background:#244b39; color:#fff; font-weight:700; }
+.batch-actions { margin-bottom:0; min-width:0; }

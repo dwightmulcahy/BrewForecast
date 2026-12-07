@@ -841,15 +841,32 @@ async function production() {
     if (next[b.status]) actions.push(form('Advance production',[],'Mark '+next[b.status],()=>api('production/batches/'+b.id+'/status','POST',{status:next[b.status]})));
     if (b.status==='conditioning') actions.push(form('Record actual packaged yield',[field('Draft (mL)','draft_ml','number',b.draft_ml),field('Cans (mL)','can_ml','number',b.can_ml)],'Complete and add inventory',f=>api('production/batches/'+b.id+'/complete','POST',{draft_ml:Number(f.draft_ml.value),can_ml:Number(f.can_ml.value)})));
     if(active) actions.push(form('Cancel batch',[],'Cancel batch',()=>{if(!confirm('Cancel this production batch?')) throw new Error('Cancellation aborted.'); return api('production/batches/'+b.id+'/status','POST',{status:'cancelled'});}));
-    return el('details',{className:'editor'},text('summary','Batch '+b.id+' · '+(beers.find(x=>x.id===b.beer_id)?.name??'Beer')+' · '+b.status+' · '+b.ready_date),...actions);
+    const stages=['planned','brewing','fermenting','conditioning','completed'];
+    const stageIndex=stages.indexOf(b.status);
+    const vesselName=kind=>equipment.find(e=>e.id===b[kind+'_id'])?.name??'Not assigned';
+    const name=beers.find(x=>x.id===b.beer_id)?.name??'Unknown beer';
+    const editor=el('details',{className:'editor batch-actions'},text('summary','Batch '+b.id+' · '+name+' · '+b.status+' · '+b.ready_date),
+      ...(actions.length?actions:[text('p','This batch is closed; no production actions available.')]));
+    const progress=el('ol',{className:'batch-stages',ariaLabel:'Reported production stage'},
+      ...stages.map((stage,index)=>el('li',{className:b.status==='cancelled'?'':index===stageIndex?'batch-current':index<stageIndex?'batch-past':'',
+        ...(index===stageIndex?{'aria-current':'step'}:{})},stage)));
+    return el('article',{className:'command-panel batch-card'},
+      el('div',{className:'batch-heading'},text('h4',name+' · Batch '+b.id),text('strong',b.status)),
+      ...(b.status==='cancelled'?[text('p','Cancelled batch')]:[progress]),
+      text('p','Planned brew: '+b.brew_date+' · Transfer: '+b.transfer_date),
+      text('p','Planned ready: '+b.ready_date),
+      text('p','Fermenter: '+vesselName('fermenter')+' · Brite: '+vesselName('brite')),
+      text('p','Recorded batch yield: Draft '+formatVolume(b.draft_ml)+' · Cans '+formatVolume(b.can_ml)),
+      editor);
   });
   return [text('h2','Production scheduling'),productionVessels(equipment,batches,beers),productionTimeline(equipment,batches,beers,id=>{
-      const editor=nodes[batches.findIndex(b=>b.id===id)];
+      const editor=nodes[batches.findIndex(b=>b.id===id)].querySelector('.batch-actions');
       editor.open=true;
       editor.querySelector('summary').focus();
     }),text('p','Planned batches reserve equipment by date. Only completed packaging increases physical stock. Record opening stock counts before packaging.'),
     detailTable('Detailed batch schedule',['Batch','Beer','Brew','Transfer','Ready','Fermenter','Brite','Status'],batches.map(b=>[b.id,beers.find(x=>x.id===b.beer_id)?.name,b.brew_date,b.transfer_date,b.ready_date,equipment.find(e=>e.id===b.fermenter_id)?.name,equipment.find(e=>e.id===b.brite_id)?.name,b.status])),
-    ...(choices.length?[batchForm({})]:[text('p','Add an active beer first.')]),...nodes,text('h3','Equipment configuration'),
+    ...(choices.length?[batchForm({})]:[text('p','Add an active beer first.')]),text('h3','Batch management'),
+    ...(nodes.length?[el('div',{className:'batch-grid'},...nodes)]:[text('p','No production batches scheduled.')]),text('h3','Equipment configuration'),
     ...equipment.map(e=>el('details',{className:'editor'},text('summary',e.name+' · '+formatVolume(e.capacity_ml)),form('Equipment settings',[field('Capacity (mL)','capacity_ml','number',e.capacity_ml),field('Active','active','checkbox',e.active)],'Save equipment',f=>api('production/equipment/'+e.id,'PUT',{capacity_ml:Number(f.capacity_ml.value),active:f.active.checked}))))];
 }
 
