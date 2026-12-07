@@ -66,6 +66,10 @@ function table(headers, rows) {
   return el('div', {className:'table-wrap'}, el('table', {}, head, body));
 }
 
+function detailTable(label,headers,rows) {
+  return el('details',{className:'editor detail-table'},text('summary',label+' ('+rows.length+')'),table(headers,rows));
+}
+
 function field(label, name, type = 'text', value = '', options = []) {
   const input = type === 'select'
     ? el('select', {name}, ...options.map(([v, label]) => el('option', {value:String(v), textContent:label})))
@@ -674,7 +678,7 @@ async function inventory() {
   return [text('h2','Inventory'),beerCommandCards(pools,choices.length?recordCount:null),
     ...(choices.length?[editor]:[text('p','Add beers before recording stock.')]),
     inventoryVisuals(physical,events,beers,forecasts),text('p','Counts are physical baselines. Enter distribution only if it is not recorded in the POS.'),
-    table(['Beer','Stock','Volume','Sixtel equivalents','Counted at'],data.stocks.filter(s=>s.physical_pool!==false).map(s=>[s.name,s.stock_type,formatVolume(s.volume_ml),s.stock_type==='draft'&&s.volume_ml!=null?(s.volume_ml/s.keg_ml).toFixed(2):null,formatTimestamp(s.counted_at)])),
+    detailTable('Detailed stock balances',['Beer','Stock','Volume','Sixtel equivalents','Counted at'],data.stocks.filter(s=>s.physical_pool!==false).map(s=>[s.name,s.stock_type,formatVolume(s.volume_ml),s.stock_type==='draft'&&s.volume_ml!=null?(s.volume_ml/s.keg_ml).toFixed(2):null,formatTimestamp(s.counted_at)])),
     data.unmapped_variants.length ? el('section',{className:'warning'},
       text('p','Unmapped products (POS names; IDs shown only when catalog names are unavailable):'),
       el('ul',{},...(data.unmapped_products ?? data.unmapped_variants.map(variant_id=>({variant_id,display_name:variant_id})))
@@ -793,7 +797,7 @@ function productionTimeline(equipment,batches,beers,openBatch) {
       }
     }
     output.replaceChildren(text('p','Schedule window: '+new Date(origin).toISOString().slice(0,10)+' to '+new Date(last).toISOString().slice(0,10)),
-      grid,table(['Equipment','Batch','Scheduled from','Scheduled through','Status','Reservation overlap'],visible.map(r=>[
+      grid,detailTable('Detailed equipment reservations',['Equipment','Batch','Scheduled from','Scheduled through','Status','Reservation overlap'],visible.map(r=>[
         equipment.find(e=>e.id===r.id)?.name??r.kind,r.b.id,r.from,r.to,r.b.status,overlaps(r)?'Yes':'No'
       ])));
   }
@@ -844,7 +848,7 @@ async function production() {
       editor.open=true;
       editor.querySelector('summary').focus();
     }),text('p','Planned batches reserve equipment by date. Only completed packaging increases physical stock. Record opening stock counts before packaging.'),
-    table(['Batch','Beer','Brew','Transfer','Ready','Fermenter','Brite','Status'],batches.map(b=>[b.id,beers.find(x=>x.id===b.beer_id)?.name,b.brew_date,b.transfer_date,b.ready_date,equipment.find(e=>e.id===b.fermenter_id)?.name,equipment.find(e=>e.id===b.brite_id)?.name,b.status])),
+    detailTable('Detailed batch schedule',['Batch','Beer','Brew','Transfer','Ready','Fermenter','Brite','Status'],batches.map(b=>[b.id,beers.find(x=>x.id===b.beer_id)?.name,b.brew_date,b.transfer_date,b.ready_date,equipment.find(e=>e.id===b.fermenter_id)?.name,equipment.find(e=>e.id===b.brite_id)?.name,b.status])),
     ...(choices.length?[batchForm({})]:[text('p','Add an active beer first.')]),...nodes,text('h3','Equipment configuration'),
     ...equipment.map(e=>el('details',{className:'editor'},text('summary',e.name+' · '+formatVolume(e.capacity_ml)),form('Equipment settings',[field('Capacity (mL)','capacity_ml','number',e.capacity_ml),field('Active','active','checkbox',e.active)],'Save equipment',f=>api('production/equipment/'+e.id,'PUT',{capacity_ml:Number(f.capacity_ml.value),active:f.active.checked}))))];
 }

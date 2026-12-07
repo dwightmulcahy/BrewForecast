@@ -79,6 +79,7 @@ test('operations dashboard supports beer setup and physical stock counts', async
   await inventoryForm.getByLabel('Reason / reference').fill('Smoke test opening count');
   await page.getByRole('button',{name:'Record event'}).click();
   await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
+  await page.getByText(/^Detailed stock balances \(/).click();
   await expect(page.getByRole('row').filter({has:page.getByRole('cell',{name,exact:true})}).filter({has:page.getByRole('cell',{name:'draft',exact:true})}).getByRole('cell',{name:'1.00',exact:true})).toBeVisible();
   await openView(page,'POS mappings');
   await expect(page.getByRole('heading',{name:'Loyverse product mappings'})).toBeVisible();

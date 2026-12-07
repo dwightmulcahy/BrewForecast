@@ -36,7 +36,11 @@ test('equipment schedule shows inclusive reservations, overlap and historical pl
   await expect(page.locator('.schedule-conflict')).toHaveCount(6);
   await expect(page.locator('.schedule-inactive')).toHaveCount(3);
   await expect(page.getByText('No scheduled reservations in this period.')).toBeVisible();
+  await expect(page.getByRole('columnheader',{name:'Scheduled through'})).toBeHidden();
+  await page.getByText(/^Detailed equipment reservations \(/).click();
   await expect(page.getByRole('columnheader',{name:'Scheduled through'})).toBeVisible();
+  await page.getByText(/^Detailed equipment reservations \(/).click();
+  await expect(page.getByRole('columnheader',{name:'Scheduled through'})).toBeHidden();
   await page.getByLabel('Schedule start').fill('2027-01-01');
   await expect(page.locator('.schedule-bar')).toHaveCount(0);
   await page.getByLabel('Schedule start').fill('');
