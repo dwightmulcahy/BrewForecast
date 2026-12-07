@@ -1444,13 +1444,13 @@ function settingsWorkspace() {
         text('h4',label),text('p',description),el('button',{type:'button',className:'primary',textContent:'Open '+label,onclick:()=>render(view)}))))))];
 }
 
-const views = {Overview:overview,Settings:settingsWorkspace,'POS monitor':posMonitor,'Logs':operationalLogs,Forecasts:forecasts,Inventory:inventory,Beers:beers,'POS mappings':mappings,Production:production,'Historical import':historicalImport,'Historical sales':historicalDashboard};
+const views = {Overview:overview,'Settings home':settingsWorkspace,'POS monitor':posMonitor,'Logs':operationalLogs,Forecasts:forecasts,Inventory:inventory,Beers:beers,'POS mappings':mappings,Production:production,'Historical import':historicalImport,'Historical sales':historicalDashboard};
 const nav = el('nav',{className:'header-nav',ariaLabel:'Brewery operations'});
 const groups = [
   ['Beers & Inventory',['Inventory','Forecasts']],
   ['Production',['Production']],
   ['Analytics',['Historical sales']],
-  ['Settings',['Settings','Beers','POS mappings','POS monitor','Historical import','Logs']]
+  ['Settings',['Settings home','Beers','POS mappings','POS monitor','Historical import','Logs']]
 ];
 const viewButton = name => el('button',{type:'button',className:'nav-view',textContent:name==='Overview'?'Dashboard':name,onclick:()=>{
   for(const group of nav.querySelectorAll('details')) group.open=false;

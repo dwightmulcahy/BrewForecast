@@ -17,7 +17,7 @@ test('branded header exposes grouped navigation and About on desktop and mobile'
   for(const [label,names] of [
     ['Beers & Inventory',['Inventory','Forecasts']],
     ['Analytics',['Historical sales']],
-    ['Settings',['Settings','Beers','POS mappings','POS monitor','Historical import','Logs']]
+    ['Settings',['Settings home','Beers','POS mappings','POS monitor','Historical import','Logs']]
   ]){
     const group=nav.locator('details').filter({has:page.locator('summary').filter({hasText:new RegExp('^'+label+'$')})});
     await group.locator('summary').click();
@@ -43,7 +43,7 @@ test('branded header exposes grouped navigation and About on desktop and mobile'
   await expect(nav).toBeVisible();
   await nav.getByText('Settings',{exact:true}).click();
   await expect(nav.getByRole('button',{name:'Beers',exact:true})).toBeVisible();
-  await nav.getByRole('button',{name:'Settings',exact:true}).click();
+  await nav.getByRole('button',{name:'Settings home',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Brewery settings',exact:true})).toBeVisible();
   for(const label of ['Beer configuration','Product mappings','POS synchronization','Historical sales import','Operational logs'])
     await expect(page.getByRole('button',{name:'Open '+label,exact:true})).toBeVisible();
