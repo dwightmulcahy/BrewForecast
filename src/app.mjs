@@ -237,7 +237,7 @@ async function overview() {
     el('details',{},text('summary','Supply details'),table(['Beer','Stock type','Stockout','Supply by','Confidence'],due.map(r=>[r.name,r.stock_type,r.stockout_date,r.brew_date,r.provisional?'Provisional':'History may be partial']))));
   const rows=history.rows.filter(r=>r.month<currentMonth&&r.status==='complete'&&Number.isFinite(r.total_ml)).slice(-12);
   const sales=el('section',{className:'command-panel'},text('h3','Monthly sales trend'),text('p','Complete reported months only; current partial month excluded.'),
-    ...(rows.length?[forecastGraph([{label:'Observed monthly volume',points:rows.map(r=>({date:r.month,value:r.total_ml/1000}))}],'L',Math.max(1,Math.round((Date.parse(rows.at(-1).month)-Date.parse(rows[0].month))/86400000)+1))]:[text('p','No complete monthly sales history.')]));
+    ...(rows.length?[forecastGraph([{label:'Observed monthly volume',points:rows.map(r=>({date:r.month,value:r.total_ml/1000}))}],'L',Math.max(1,Math.round((Date.parse(rows.at(-1).month)-Date.parse(rows[0].month))/86400000)+1),{monthly:true})]:[text('p','No complete monthly sales history.')]));
   return [text('h2','Brewery overview'),text('p','As of '+forecast.as_of+' · Costa Rica calendar. Volumes in liters; sales and physical inventory are independent.'),kpis,priorities,
     beerCommandCards(forecast.forecasts),sales,
     el('details',{className:'command-panel',open:true},text('summary','POS synchronization and diagnostics'),manualSyncControl(worker),
@@ -273,11 +273,11 @@ function beerCommandCards(rows, onRecord = null) {
     ...(buttons.length?[el('div',{className:'command-beers'},...buttons),chart]:[text('p','No beer stock pools available.')]));
 }
 
-function forecastGraph(series, unit, horizon) {
+function forecastGraph(series, unit, horizon, {monthly=false}={}) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
   svg.setAttribute('viewBox','0 0 680 240');
-  svg.setAttribute('role','img');
-  svg.setAttribute('aria-label','Projected physical stock, demand and reorder levels');
+  svg.setAttribute('role',monthly?'group':'img');
+  svg.setAttribute('aria-label',monthly?'Monthly observed sales in liters':'Projected physical stock, demand and reorder levels');
   svg.style.width='100%';
   const node=(tag,attrs={},label='')=>{
     const n=document.createElementNS(svg.namespaceURI,tag);
@@ -287,9 +287,25 @@ function forecastGraph(series, unit, horizon) {
   };
   const valid=series.flatMap(s=>s.points.map(p=>p.value)).filter(Number.isFinite);
   const max=Math.max(1,...valid), min=Math.min(0,...valid);
-  const x=i=>58+i*602/Math.max(1,horizon-1);
-  const firstDate=series.flatMap(s=>s.points).map(p=>p.date).sort()[0];
-  const offset=(p,j)=>firstDate&&p.date?Math.round((Date.parse(p.date)-Date.parse(firstDate))/86400000):j;
+  const dates=series.flatMap(s=>s.points).map(p=>p.date).filter(Boolean).sort();
+  const firstDate=dates[0];
+  const monthIndex=date=>Number(date.slice(0,4))*12+Number(date.slice(5,7))-1;
+  const span=monthly?monthIndex(dates.at(-1))-monthIndex(firstDate):horizon-1;
+  const x=i=>58+i*602/Math.max(1,span);
+  const offset=(p,j)=>firstDate&&p.date?(monthly?monthIndex(p.date)-monthIndex(firstDate):Math.round((Date.parse(p.date)-Date.parse(firstDate))/86400000)):j;
+  const monthLabel=(date,full=false)=>new Intl.DateTimeFormat('en-US',{month:full?'long':'short',...(full||dates[0]?.slice(0,4)!==dates.at(-1)?.slice(0,4)?{year:full?'numeric':'2-digit'}:{}),timeZone:'UTC'}).format(new Date(date+'T00:00:00Z'));
+  const tooltip=el('div',{className:'chart-point-tooltip',role:'tooltip',hidden:true});
+  const plot=el('div',{className:'chart-plot'},svg,tooltip);
+  const targets=[];
+  let pinned=null;
+  function reveal(target){
+    tooltip.textContent=target.label;
+    tooltip.hidden=false;
+    const bounds=plot.getBoundingClientRect(), point=target.dot.getBoundingClientRect();
+    tooltip.style.left=Math.max(0,Math.min(bounds.width-tooltip.offsetWidth,point.left-bounds.left+point.width/2-tooltip.offsetWidth/2))+'px';
+    tooltip.style.top=Math.max(0,point.top-bounds.top-tooltip.offsetHeight-8)+'px';
+  }
+  function dismiss(){tooltip.hidden=true;pinned=null;}
   const y=v=>16+(max-v)*184/(max-min);
   for(let i=0;i<=4;i++){
     const v=min+(max-min)*i/4;
@@ -305,22 +321,43 @@ function forecastGraph(series, unit, horizon) {
     let segment=[];
     const flush=()=>{
       if(segment.length)svg.append(node('polyline',{points:segment.join(' '),fill:'none',stroke:color,
-        'stroke-width':2.5,'stroke-dasharray':s.dashed?'5 4':'none'}));
+        'pointer-events':'none','stroke-width':2.5,'stroke-dasharray':s.dashed?'5 4':'none'}));
       segment=[];
     };
     s.points.forEach((p,j)=>{
       if(!Number.isFinite(p.value)){flush();return;}
       const day=offset(p,j);
+      if(monthly&&j>0&&day-offset(s.points[j-1],j-1)>1)flush();
       segment.push(x(day)+','+y(p.value));
       const dot=node('circle',{cx:x(day),cy:y(p.value),r:3,fill:color});
-      dot.append(node('title',{},s.label+' · '+p.date+' · '+p.value.toFixed(2)+' '+unit));
+      const label=s.label+' · '+(monthly?monthLabel(p.date,true):p.date)+' · '+p.value.toFixed(2)+' '+unit;
+      if(!monthly)dot.append(node('title',{},label));
+      if(monthly){
+        const hit=node('circle',{cx:x(day),cy:y(p.value),r:9,fill:'transparent',stroke:'transparent',tabindex:0,role:'button','aria-label':label,class:'chart-point'});
+        const target={dot:hit,label};targets.push(target);
+        hit.addEventListener('pointerenter',()=>reveal(target));
+        hit.addEventListener('pointerleave',()=>{if(pinned)reveal(pinned);else if(document.activeElement!==hit)tooltip.hidden=true;});
+        hit.addEventListener('focus',()=>reveal(target));
+        hit.addEventListener('blur',()=>{if(pinned)reveal(pinned);else tooltip.hidden=true;});
+        hit.addEventListener('click',()=>{if(pinned===target)dismiss();else{pinned=target;reveal(target);}});
+        hit.addEventListener('keydown',event=>{
+          if(event.key==='Escape'){dismiss();event.preventDefault();}
+          if(event.key==='Enter'||event.key===' '){event.preventDefault();hit.dispatchEvent(new Event('click'));}
+        });
+      }
       svg.append(dot);
     });
     flush();
   });
-  svg.append(node('text',{x:58,y:222,fill:'currentColor','font-size':11},'Day 1'),
+  if(monthly){
+    for(let i=0;i<=span;i++){
+      const d=new Date(Date.UTC(Number(firstDate.slice(0,4)),Number(firstDate.slice(5,7))-1+i,1)).toISOString().slice(0,10);
+      svg.append(node('text',{x:x(i),y:222,fill:'currentColor','text-anchor':i===0?'start':i===span?'end':'middle','font-size':10},monthLabel(d)));
+    }
+    svg.append(...targets.map(t=>t.dot));
+  }else svg.append(node('text',{x:58,y:222,fill:'currentColor','font-size':11},'Day 1'),
     node('text',{x:660,y:222,fill:'currentColor','text-anchor':'end','font-size':11},'Day '+horizon));
-  return el('div',{},svg,legend,el('details',{},text('summary','Chart data table'),
+  return el('div',{},plot,legend,el('details',{},text('summary','Chart data table'),
     ...series.map(s=>el('section',{},text('h5',s.label),table(['Date',unit],s.points.map(p=>[p.date,Number.isFinite(p.value)?p.value.toFixed(2):'Unavailable']))))));
 }
 
