@@ -16,6 +16,15 @@ test('stock visuals retain unknown and negative balances and original units',asy
   });
   await page.goto('/');
   await openView(page,'Inventory');
+  await expect(page.getByRole('button',{name:'Select Test IPA Draft'})).toBeVisible();
+  await page.getByRole('button',{name:'Select Test lager Packaged cans'}).click();
+  await expect(page.getByRole('heading',{name:'Test lager · Depletion forecast'})).toBeVisible();
+  await page.getByRole('button',{name:'Record stock count'}).click();
+  const entry=page.locator('form').filter({has:page.getByRole('heading',{name:'Record inventory event',exact:true})});
+  await expect(entry.getByLabel('Beer',{exact:true})).toHaveValue('2');
+  await expect(entry.getByLabel('Stock type',{exact:true})).toHaveValue('can');
+  await expect(entry.getByLabel('Event',{exact:true})).toHaveValue('count');
+  await expect(entry.getByLabel('Quantity',{exact:true})).toHaveValue('');
   await expect(page.getByText('Negative balance',{exact:true})).toBeVisible();
   await expect(page.getByText('Unknown stock',{exact:true})).toBeVisible();
   await expect(page.getByText('Counted balance',{exact:true})).toHaveCount(2);
