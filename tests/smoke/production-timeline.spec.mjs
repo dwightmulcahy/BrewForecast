@@ -15,6 +15,12 @@ test('equipment schedule shows inclusive reservations, overlap and historical pl
   });
   await page.goto('/');
   await openView(page,'Production');
+  const vessels=page.locator('.vessel-card');
+  await expect(vessels).toHaveCount(3);
+  const fermenter=vessels.filter({has:page.getByRole('heading',{name:'Test fermenter',exact:true})});
+  await expect(fermenter.getByText('Reservation conflict',{exact:true})).toBeVisible();
+  await expect(fermenter.getByText('Reported stage: Test IPA · fermenting',{exact:true})).toBeVisible();
+  await expect(vessels.filter({has:page.getByRole('heading',{name:'Spare fermenter',exact:true})}).getByText('Inactive',{exact:true})).toBeVisible();
   await page.getByLabel('Schedule start').fill('2026-12-06');
   await page.getByLabel('Schedule days').selectOption('14');
   await expect(page.getByText('Schedule window: 2026-12-06 to 2026-12-19')).toBeVisible();
