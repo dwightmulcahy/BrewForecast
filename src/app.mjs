@@ -1010,6 +1010,7 @@ async function historicalDashboard() {
   const end=field('Through month','through','month',rows.at(-1).month.slice(0,7));
   const selectedChannel=field('Sales channel','channel','select','total_ml',[['total_ml','All channels'],...channels.map(c=>[c[2],c[1]])]);
   const selectedSource=field('Sales source','source','select','all',[['all','All sources'],['csv','Imported CSV'],['pos','Loyverse POS']]);
+  const selectedCoverage=field('Month coverage','coverage','select','all',[['all','All months'],['complete','Complete only'],['incomplete','Incomplete / unverified only']]);
   const filteredOutput=el('div',{});
   let displayed=[], channel='total_ml';
   const download=el('button',{type:'button',textContent:'Export filtered CSV',onclick:()=>{
@@ -1026,8 +1027,10 @@ async function historicalDashboard() {
   function filterHistory() {
     const from=start.querySelector('input').value, through=end.querySelector('input').value;
     const selected=selectedSource.querySelector('select').value;
+    const selectedMonthCoverage=selectedCoverage.querySelector('select').value;
     channel=selectedChannel.querySelector('select').value;
-    displayed=rows.filter(r=>(!from||r.month.slice(0,7)>=from)&&(!through||r.month.slice(0,7)<=through)&&(selected==='all'||r.source===selected));
+    displayed=rows.filter(r=>(!from||r.month.slice(0,7)>=from)&&(!through||r.month.slice(0,7)<=through)&&(selected==='all'||r.source===selected)&&
+      (selectedMonthCoverage==='all'||(selectedMonthCoverage==='complete'?complete(r):!complete(r))));
     download.disabled=!displayed.length;
     if(!displayed.length) {
       filteredOutput.replaceChildren(text('p','No months match the selected filters.'));
@@ -1043,10 +1046,10 @@ async function historicalDashboard() {
         el('meter',{min,max,value:r[channel],ariaLabel:r.month.slice(0,7)+' filtered volume'}),
         ...(comparablePrior(r)?[text('p','Prior year: '+liters(comparablePrior(r)[channel])),el('meter',{min,max,value:comparablePrior(r)[channel],ariaLabel:r.month.slice(0,7)+' comparable prior year'})]:[text('p','Prior year not comparable')])))));
   }
-  for(const control of [start,end,selectedChannel,selectedSource]) control.addEventListener('change',filterHistory);
+  for(const control of [start,end,selectedChannel,selectedSource,selectedCoverage]) control.addEventListener('change',filterHistory);
   filterHistory();
   nodes.push(text('h3','Explore historical sales'),text('p','Filters apply to this comparison and export only. Prior-year reference uses the reconciled history regardless of source filter; only complete matched months are compared.'),
-    el('div',{className:'editor'},el('div',{className:'fields'},start,end,selectedChannel,selectedSource),download),filteredOutput);
+    el('div',{className:'editor'},el('div',{className:'fields'},start,end,selectedChannel,selectedSource,selectedCoverage),download),filteredOutput);
   nodes.push(text('h3','Historical seasonal factors'),text('p','1.00 = normal demand. Profiles use complete years only; factors are not standalone beer forecasts.'));
   for (const [key,label] of channels) {
     const profile=seasonal.profiles[key];
