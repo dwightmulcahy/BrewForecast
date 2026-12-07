@@ -54,9 +54,12 @@ export async function openAbout(info, appName = document.title) {
   }
   const status = el('p', { className: 'about-status', role: 'status' });
   const copy = el('button', { type: 'button', textContent: 'Copy details' });
+  const whatsNew = el('button', { type: 'button', textContent: "What's new" });
+  whatsNew.addEventListener('click', () => { dlg.close(); window.WhatsNew?.open(); });
   const close = el('button', { type: 'button', textContent: 'Close', className: 'primary' });
   const dlg = el('dialog', { className: 'about', ariaLabel: `About ${appName}` },
-    el('h2', { textContent: appName }), dl, links, status, el('div', { className: 'about-actions' }, copy, close));
+    el('div', { className: 'about-brand' }, el('img', { src: './favicon.svg', alt: '' }), el('div', {}, el('h2', { textContent: appName }), el('p', { className: 'about-tagline', textContent: 'Brewery production forecasting' }))),
+    el('p', { className: 'about-description', textContent: 'Plan brewing and purchasing, monitor physical inventory, and forecast demand using point-of-sale history.' }), dl, links, status, el('div', { className: 'about-actions' }, whatsNew, copy, close));
   copy.addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(text); status.textContent = 'Copied.'; } catch { status.textContent = "Couldn't copy. Select the text instead."; }
   });

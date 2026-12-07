@@ -1,3 +1,4 @@
+import {openView} from './navigation.mjs';
 import {test,expect} from '@playwright/test';
 import {mkdir,writeFile} from 'node:fs/promises';
 test('stock visuals retain unknown and negative balances and original units',async ({page})=>{
@@ -14,7 +15,7 @@ test('stock visuals retain unknown and negative balances and original units',asy
     return route.fulfill({json:{as_of:'2026-12-06',unmapped_variants:[],forecasts:[]}});
   });
   await page.goto('/');
-  await page.getByRole('button',{name:'Inventory',exact:true}).click();
+  await openView(page,'Inventory');
   await expect(page.getByText('Negative balance',{exact:true})).toBeVisible();
   await expect(page.getByText('Unknown stock',{exact:true})).toBeVisible();
   await expect(page.getByText('Counted balance',{exact:true})).toHaveCount(2);

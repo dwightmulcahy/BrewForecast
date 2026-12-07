@@ -1,8 +1,9 @@
+import {openView} from './navigation.mjs';
 import { test, expect } from '@playwright/test';
 
 test('beer sales formats and purchased cans persist', async ({page}) => {
   await page.goto('/');
-  await page.getByRole('button', {name:'Beers', exact:true}).click();
+  await openView(page,'Beers');
   const form = page.locator('form').filter({has:page.getByRole('heading',{name:'Add beer',exact:true})});
   await form.getByLabel('Name',{exact:true}).fill('Synthetic format '+Date.now());
   await form.getByLabel('Supply type',{exact:true}).selectOption('purchased');
@@ -36,7 +37,7 @@ test('operator reconciles physical counts before changing existing formats', asy
   const name='Synthetic reconciliation '+Date.now();
   const created=await page.request.post('/api/beers',{headers:{'X-BrewForecast-Request':'1'},data:{name}});
   expect(created.status()).toBe(201);
-  await page.getByRole('button',{name:'Beers',exact:true}).click();
+  await openView(page,'Beers');
   const details=page.locator('details').filter({has:page.locator('summary').getByText(name,{exact:true})});
   await details.locator('summary').click();
   await details.getByLabel('Can inventory method',{exact:true}).selectOption('on_demand');
@@ -64,12 +65,12 @@ test('on-demand cans use one shared inventory forecast', async ({page}) => {
     data:{event_key:'shared-'+beer.id,beer_id:beer.id,stock_type:'draft',
       occurred_at:new Date(Date.now()-60000).toISOString(),kind:'count',volume_ml:19558,note:'Synthetic shared count'}});
   expect(count.status()).toBe(201);
-  await page.getByRole('button',{name:'Forecasts',exact:true}).click();
+  await openView(page,'Forecasts');
   const card=page.locator('article.forecast-card').filter({has:page.getByRole('heading',{name:name+' · Shared keg stock',exact:true})});
   await expect(card).toHaveCount(1);
   await expect(card.getByText('19.56 L',{exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:name+' · can',exact:true})).toHaveCount(0);
-  await page.getByRole('button',{name:'Inventory',exact:true}).click();
+  await openView(page,'Inventory');
   const balances=page.getByRole('table').filter({has:page.getByRole('columnheader',{name:'Sixtel equivalents',exact:true})});
   const rows=balances.getByRole('row').filter({has:page.getByRole('cell',{name,exact:true})});
   await expect(rows.filter({has:page.getByRole('cell',{name:'draft',exact:true})})).toHaveCount(1);

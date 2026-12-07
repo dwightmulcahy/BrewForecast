@@ -1,3 +1,4 @@
+import {openView} from './navigation.mjs';
 import {test,expect} from '@playwright/test';
 import {mkdir,writeFile} from 'node:fs/promises';
 
@@ -14,7 +15,7 @@ test('forecast charts use selectable physical pools and real projection dates',a
   const unknown={...draft,beer_id:3,name:'Synthetic unknown',stock_ml:null,forecast:null,depletion_trajectory:[],conditional_trajectory:[],historical_demand:[],provisional:true,status:'insufficient_history'};
   await page.route('**/api/forecasts',route=>route.fulfill({json:{as_of:'2026-01-01',forecasts:[draft,cans,unknown],unmapped_variants:[],invalid_receipt_count:0}}));
   await page.goto('/');
-  await page.getByRole('button',{name:'Forecasts',exact:true}).click();
+  await openView(page,'Forecasts');
   const overview=page.locator('section.editor').filter({has:page.getByRole('heading',{name:'Brewery-wide forecast',exact:true})});
   await expect(overview.getByText('Incomplete aggregate coverage:',{exact:false})).toBeVisible();
   await overview.getByLabel('Synthetic unknown · draft',{exact:true}).uncheck();

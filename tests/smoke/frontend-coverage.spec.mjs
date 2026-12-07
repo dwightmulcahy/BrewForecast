@@ -1,3 +1,4 @@
+import {openView} from './navigation.mjs';
 import { test, expect } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 
@@ -47,7 +48,7 @@ test('dashboard coverage across operational workflows', async ({page}) => {
     if(path==='about') data={started_at:'2026-12-04T00:00:00Z'};
     await route.fulfill({json:data});
   });
-  const tab=async (name, heading)=>{await page.getByRole('button',{name,exact:true}).click();await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible();};
+  const tab=async (name, heading)=>{await openView(page,name);await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible();};
   await page.route('**/changelog.json',route=>route.fulfill({json:{current:'1.2.0',repository:'dwightmulcahy/BrewForecast',releases:[{version:'1.2.0',date:'2026-12-04',sections:[{type:'breaking',title:'Changes',items:[{text:'Example <change> (#21)'}]}],internal:2},{version:'1.1.0',sections:[],internal:1}]}}));
   await page.addInitScript(()=>localStorage.setItem('brewforecast.seenVersion','1.2.0'));
   await page.goto('/');
@@ -56,7 +57,7 @@ test('dashboard coverage across operational workflows', async ({page}) => {
   await expect(page.getByText('Historical completeness is unverified.')).toBeVisible();
   await tab('Beers','Beer configuration');
   await page.locator('details').filter({hasText:'IPA'}).locator('summary').click();
-  const edit=page.locator('details form');
+  const edit=page.locator('#main details form');
   await edit.getByLabel('Active',{exact:true}).uncheck();
   await edit.getByRole('button',{name:'Save beer'}).click();
   await expect(page.getByText('IPA (inactive)',{exact:true})).toBeVisible();
@@ -105,8 +106,8 @@ test('dashboard coverage across operational workflows', async ({page}) => {
   await page.getByLabel('Beer',{exact:true}).selectOption('1');
   await page.getByRole('button',{name:'Save mapping'}).click();
   await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
-  await page.locator('details summary').click();
-  const correction=page.locator('details form');
+  await page.locator('#main details summary').click();
+  const correction=page.locator('#main details form');
   await correction.getByLabel('Reason (at least 10 characters)').fill('Correct serving size');
   await correction.getByRole('button',{name:'Apply correction'}).click();
   await expect(page.getByText('Confirm historical recalculation first.')).toBeVisible();

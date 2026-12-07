@@ -1,3 +1,4 @@
+import {openView} from './navigation.mjs';
 import { test, expect } from '@playwright/test';
 
 test('health endpoint', async ({ request }) => {
@@ -61,14 +62,14 @@ test('about endpoint reports when the server started', async ({ request }) => {
 test('operations dashboard supports beer setup and physical stock counts', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', {name:'Demand forecasts'})).toBeVisible();
-  await page.getByRole('button',{name:'Beers',exact:true}).click();
+  await openView(page,'Beers');
   const editor = page.locator('form').first();
   const name = 'Smoke IPA ' + Date.now();
   await editor.getByLabel('Name',{exact:true}).fill(name);
   await editor.getByRole('button',{name:'Save beer'}).click();
   await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
   await expect(page.getByText(name,{exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'Inventory',exact:true}).click();
+  await openView(page,'Inventory');
   await expect(page.getByRole('heading',{name:'Record inventory event'})).toBeVisible();
   const inventoryForm=page.locator('form').first();
   await inventoryForm.getByLabel('Beer',{exact:true}).selectOption({label:name});
@@ -77,13 +78,13 @@ test('operations dashboard supports beer setup and physical stock counts', async
   await page.getByRole('button',{name:'Record event'}).click();
   await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
   await expect(page.getByRole('row').filter({has:page.getByRole('cell',{name,exact:true})}).filter({has:page.getByRole('cell',{name:'draft',exact:true})}).getByRole('cell',{name:'1.00',exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'POS mappings',exact:true}).click();
+  await openView(page,'POS mappings');
   await expect(page.getByRole('heading',{name:'Loyverse product mappings'})).toBeVisible();
 });
 
 test('purchased beer configuration persists', async ({page}) => {
   await page.goto('/');
-  await page.getByRole('button',{name:'Beers',exact:true}).click();
+  await openView(page,'Beers');
   const editor = page.locator('form').first();
   const name = 'Synthetic purchased ' + Date.now();
   await editor.getByLabel('Name',{exact:true}).fill(name);
@@ -93,7 +94,7 @@ test('purchased beer configuration persists', async ({page}) => {
   await editor.getByRole('button',{name:'Save beer'}).click();
   await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
   await page.reload();
-  await page.getByRole('button',{name:'Beers',exact:true}).click();
+  await openView(page,'Beers');
   const details = page.locator('details').filter({hasText:name});
   await details.locator('summary').click();
   await expect(details.getByLabel('Supply type')).toHaveValue('purchased');
@@ -110,7 +111,7 @@ test('inventory shows POS catalog names and links to product mapping', async ({p
     await route.fulfill({response,body:JSON.stringify(data)});
   });
   await page.goto('/');
-  await page.getByRole('button',{name:'Inventory',exact:true}).click();
+  await openView(page,'Inventory');
   await expect(page.getByText('Synthetic Ale · Draft',{exact:false})).toBeVisible();
   await expect(page.getByText('Unmapped products',{exact:false})).toBeVisible();
   await page.getByRole('button',{name:'Map Synthetic Ale · Draft'}).click();
@@ -119,7 +120,7 @@ test('inventory shows POS catalog names and links to product mapping', async ({p
 
 test('inventory event unit picker previews sixtels, barrels and effective-dated cans', async ({page}) => {
   await page.goto('/');
-  await page.getByRole('button',{name:'Inventory',exact:true}).click();
+  await openView(page,'Inventory');
   const entry=page.locator('form').first();
   await entry.getByLabel('Quantity',{exact:true}).fill('0.5');
   await expect(page.getByText('Equivalent inventory volume: 9,779 mL (stored internally)')).toBeVisible();
@@ -136,13 +137,13 @@ test('inventory event unit picker previews sixtels, barrels and effective-dated 
 
 test('manual inventory events can be edited, soft deleted and restored', async ({page}) => {
   await page.goto('/');
-  await page.getByRole('button',{name:'Beers',exact:true}).click();
+  await openView(page,'Beers');
   const name='Synthetic audit ale '+Date.now();
   const beerEditor=page.locator('form').first();
   await beerEditor.getByLabel('Name',{exact:true}).fill(name);
   await beerEditor.getByRole('button',{name:'Save beer'}).click();
   await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
-  await page.getByRole('button',{name:'Inventory',exact:true}).click();
+  await openView(page,'Inventory');
   await page.getByLabel('Beer',{exact:true}).first().selectOption({label:name});
   await page.getByLabel('Quantity',{exact:true}).first().fill('2');
   await page.getByLabel('Reason / reference').first().fill('Synthetic baseline');

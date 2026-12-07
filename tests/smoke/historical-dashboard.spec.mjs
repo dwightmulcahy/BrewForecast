@@ -1,3 +1,4 @@
+import {openView} from './navigation.mjs';
 import { test, expect } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 
@@ -58,7 +59,7 @@ test('historical dashboard displays actual imported volumes and comparable month
     return route.fulfill({json:{forecasts:[],unmapped_variants:[]}});
   });
   await page.goto('/');
-  await page.getByRole('button',{name:'Historical sales',exact:true}).click();
+  await openView(page,'Historical sales');
   await expect(page.getByText('Import historical sales to see trends.')).toBeVisible();
   empty=false;
   await page.getByRole('button',{name:'Refresh',exact:true}).click();

@@ -1,3 +1,4 @@
+import {openView} from './navigation.mjs';
 import {test,expect} from '@playwright/test';
 import {mkdir,writeFile} from 'node:fs/promises';
 
@@ -17,7 +18,7 @@ test('POS monitor distinguishes job progress, freshness and unverified history',
     return route.fulfill({json:{as_of:'2026-12-06',forecasts:[],unmapped_variants:[]}});
   });
   await page.goto('/');
-  await page.getByRole('button',{name:'POS monitor',exact:true}).click();
+  await openView(page,'POS monitor');
   await expect(page.getByRole('heading',{name:'POS monitoring'})).toBeVisible();
   await expect(page.getByText('Recent heartbeat',{exact:true})).toBeVisible();
   await expect(page.getByText('Running; page-level progress unavailable')).toBeVisible();
