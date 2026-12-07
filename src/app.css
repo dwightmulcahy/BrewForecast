@@ -159,3 +159,5 @@ dialog.about .about-brand h2 { margin:0; font-size:24px; }
 @media(max-width:800px){.analytics-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.analytics-tabs button{flex:1 1 auto;padding:8px}}@media(max-width:400px){.analytics-kpi{padding:10px}.analytics-kpi strong{font-size:1.25rem}.analytics-factor-chart{grid-template-columns:repeat(6,minmax(0,1fr))}}
 
 .seasonal-reconciled { --seasonal-color:#0d9488; }
+
+.chart-plot{position:relative;min-width:0}.chart-point{cursor:pointer}.chart-point:focus-visible{outline:none;stroke:var(--accent);stroke-width:2}.chart-point-tooltip{position:absolute;z-index:3;pointer-events:none;background:var(--panel);color:var(--ink);border:1px solid var(--accent);border-radius:7px;padding:7px 10px;font-size:.85rem;max-width:100%;box-shadow:0 3px 12px #0003;overflow-wrap:anywhere}.chart-point-tooltip[hidden]{display:none}
