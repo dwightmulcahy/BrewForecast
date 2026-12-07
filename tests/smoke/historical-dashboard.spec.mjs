@@ -52,7 +52,7 @@ test('historical dashboard displays actual imported volumes and comparable month
     if(path.endsWith('/unified')) return route.fulfill({json:{
       rows:empty?[]:[...rows.map(r=>({...r,source:'csv',status:'complete'})),...(includePos?[{
         month:'2026-03-01',source:'pos',status:'partial',first_receipt_day:'2026-03-01',
-        last_receipt_day:'2026-03-05',taproom_ml:5000,distribution_keg_ml:0,distribution_can_ml:355,
+        last_receipt_day:'2026-03-05',taproom_ml:6000,distribution_keg_ml:-1000,distribution_can_ml:355,
         total_ml:5355,unmapped_lines:1,invalid_lines:0
       }]:[])],last_successful_sync:includePos?'2026-03-05T12:00:00Z':null,invalid_receipts:includePos?1:0
     }});
@@ -99,6 +99,10 @@ test('historical dashboard displays actual imported volumes and comparable month
   await expect(page.getByText('Invalid POS receipts: 1')).toBeVisible();
   await expect(stacks.getByRole('heading',{name:'2026-03 · partial'})).toBeVisible();
   await expect(stacks.locator('[title="Distribution cans: 0.35 L"]')).toHaveCount(1);
+  const refund=stacks.locator('[title="Distribution kegs: -1.00 L"]');
+  await expect(refund).toHaveCount(1);
+  await expect(refund.locator('..')).toHaveCSS('justify-content','flex-end');
+  await expect(stacks.locator('[title="Taproom draft: 6.00 L"]').locator('..')).not.toHaveCSS('justify-content','flex-end');
   await expect(comparison.locator('meter')).toHaveCount(4);
   await expect(heatmap.getByText('Partial / unverified: 5.36 L',{exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'POS receipt diagnostics'})).toBeVisible();
