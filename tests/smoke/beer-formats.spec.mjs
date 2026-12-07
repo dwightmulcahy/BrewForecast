@@ -71,6 +71,7 @@ test('on-demand cans use one shared inventory forecast', async ({page}) => {
   await expect(card.getByText('19.56 L',{exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:name+' · can',exact:true})).toHaveCount(0);
   await openView(page,'Inventory');
+  await page.getByText(/^Detailed stock balances \(/).click();
   const balances=page.getByRole('table').filter({has:page.getByRole('columnheader',{name:'Sixtel equivalents',exact:true})});
   const rows=balances.getByRole('row').filter({has:page.getByRole('cell',{name,exact:true})});
   await expect(rows.filter({has:page.getByRole('cell',{name:'draft',exact:true})})).toHaveCount(1);
