@@ -302,11 +302,11 @@ function beerCommandCards(rows, onRecord = null) {
     ...(unknownTotal?[missing]:[]),chart);
 }
 
-function forecastGraph(series, unit, horizon, {monthly=false}={}) {
+function forecastGraph(series, unit, horizon, {monthly=false, label=null}={}) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
   svg.setAttribute('viewBox','0 0 680 240');
   svg.setAttribute('role',monthly?'group':'img');
-  svg.setAttribute('aria-label',monthly?'Monthly observed sales in liters':'Projected physical stock, demand and reorder levels');
+  svg.setAttribute('aria-label',label??(monthly?'Monthly observed sales in '+unit:'Projected physical stock, demand and reorder levels'));
   svg.style.width='100%';
   const node=(tag,attrs={},label='')=>{
     const n=document.createElementNS(svg.namespaceURI,tag);
@@ -1074,14 +1074,20 @@ function accuracyChart(report) {
   const maximum=Math.max(1,...rows.flatMap(r=>series.map(([key])=>r[key])));
   const minimum=Math.min(0,...rows.flatMap(r=>series.map(([key])=>r[key])));
   const errorMax=Math.max(1,...rows.flatMap(r=>series.slice(1).map(([key])=>Math.abs(r[key]-r.actual_ml))));
-  return el('details',{className:'editor'},text('summary','Actual versus predicted monthly sales'),
+  const ordered=[...rows].sort((a,b)=>a.month.localeCompare(b.month));
+  const points=(key,error=false)=>ordered.map(r=>({date:r.month,value:Number.isFinite(r[key])&&(!error||Number.isFinite(r.actual_ml))?displayVolume(error?Math.abs(r[key]-r.actual_ml):r[key]):null}));
+  const trend=forecastGraph(series.map(([key,label])=>({label,points:points(key),dashed:key!=='actual_ml'})),volumeSymbol(),ordered.length,{monthly:true,label:'Actual versus predicted monthly sales trend'});
+  const errors=forecastGraph(series.slice(1).map(([key,label])=>({label:label+' error',points:points(key,true)})),volumeSymbol(),ordered.length,{monthly:true,label:'Monthly absolute forecast error trend'});
+  return el('section',{className:'command-panel'},text('h4','Actual and predicted trends'),trend,
+    text('h4','Absolute prediction error'),errors,
+    el('details',{className:'editor'},text('summary','Actual versus predicted monthly sales'),
     text('p','Matched held-out months only; volume and absolute error in '+volumeSymbol()+'. '),
     ...rows.map(r=>el('section',{},text('h4',r.month.slice(0,7)),
       ...series.map(([key,label])=>el('div',{},text('p',label+': '+formatVolume(r[key])),
         el('meter',{min:minimum,max:maximum,value:r[key],ariaLabel:r.month+' '+label}),
         ...(key==='actual_ml'?[]:[text('p','Absolute error: '+formatVolume(Math.abs(r[key]-r.actual_ml))),
           el('meter',{min:0,max:errorMax,value:Math.abs(r[key]-r.actual_ml),ariaLabel:r.month+' '+label+' error'})]))))),
-    table(['Month','Actual','Recent daily rate','Historical seasonal'],rows.map(r=>[r.month.slice(0,7),...series.map(([key])=>formatVolume(r[key]))])));
+    table(['Month','Actual','Recent daily rate','Historical seasonal'],rows.map(r=>[r.month.slice(0,7),...series.map(([key])=>formatVolume(r[key]))]))));
 }
 
 async function historicalDashboard() {
