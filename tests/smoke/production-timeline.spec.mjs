@@ -28,6 +28,10 @@ test('equipment schedule shows inclusive reservations, overlap and historical pl
   await page.getByLabel('Schedule start').fill('2026-12-06');
   await page.getByLabel('Schedule days').selectOption('14');
   await expect(page.getByText('Schedule window: 2026-12-06 to 2026-12-19')).toBeVisible();
+  await expect(page.locator('.schedule-axis')).toHaveText('12-0612-13');
+  await page.getByRole('button',{name:'View batch 1',exact:true}).first().click();
+  await expect(page.locator('details[open] > summary').filter({hasText:'Batch 1 · Test IPA'})).toBeFocused();
+  await expect(page.getByRole('button',{name:'Mark brewing',exact:true})).toBeVisible();
   await expect(page.locator('.schedule-bar')).toHaveCount(9);
   await expect(page.locator('.schedule-conflict')).toHaveCount(6);
   await expect(page.locator('.schedule-inactive')).toHaveCount(3);
