@@ -57,7 +57,7 @@ test('dashboard coverage across operational workflows', async ({page}) => {
   await expect(page.getByText('Historical completeness is unverified.')).toBeVisible();
   await tab('Beers','Beer configuration');
   await page.locator('details').filter({hasText:'IPA'}).locator('summary').click();
-  const edit=page.locator('details form');
+  const edit=page.locator('#main details form');
   await edit.getByLabel('Active',{exact:true}).uncheck();
   await edit.getByRole('button',{name:'Save beer'}).click();
   await expect(page.getByText('IPA (inactive)',{exact:true})).toBeVisible();
@@ -106,8 +106,8 @@ test('dashboard coverage across operational workflows', async ({page}) => {
   await page.getByLabel('Beer',{exact:true}).selectOption('1');
   await page.getByRole('button',{name:'Save mapping'}).click();
   await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
-  await page.locator('details summary').click();
-  const correction=page.locator('details form');
+  await page.locator('#main details summary').click();
+  const correction=page.locator('#main details form');
   await correction.getByLabel('Reason (at least 10 characters)').fill('Correct serving size');
   await correction.getByRole('button',{name:'Apply correction'}).click();
   await expect(page.getByText('Confirm historical recalculation first.')).toBeVisible();
