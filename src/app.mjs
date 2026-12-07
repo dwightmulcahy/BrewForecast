@@ -243,13 +243,15 @@ async function overview() {
       text('p',forecast.unmapped_variants.length+' unmapped POS variants · '+forecast.invalid_receipt_count+' invalid receipts'))];
 }
 
-function beerCommandCards(rows) {
+function beerCommandCards(rows, onRecord = null) {
   const ordered=[...rows].sort((a,b)=>Number(b.status==='brew_now')-Number(a.status==='brew_now')||(a.stockout_date??'9999').localeCompare(b.stockout_date??'9999'));
   const chart=el('section',{className:'command-panel command-selected'});
   const buttons=[];
   const select=(f,index)=>{
     buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
-    chart.replaceChildren(text('h3',f.name+' · Depletion forecast'),depletionChart(f));
+    chart.replaceChildren(text('h3',f.name+' · Depletion forecast'),
+      text('p',(f.supply_type==='purchased'?'Order by: ':'Brew by: ')+(f.brew_date??'Unavailable')),
+      ...(onRecord?[el('button',{type:'button',className:'command-action',textContent:'Record stock count',onclick:()=>onRecord(f)})]:[]),depletionChart(f));
   };
   ordered.forEach((f,index)=>{
     const draft=f.stock_type==='draft';
@@ -261,7 +263,7 @@ function beerCommandCards(rows) {
     const graphic=el('span',{className:'command-keg',ariaHidden:'true'},el('span',{className:'command-keg-symbol',textContent:draft?'▤':'▥'}));
     const button=el('button',{type:'button',className:'command-beer '+state,ariaPressed:'false',ariaLabel:'Select '+f.name+' '+label},
       graphic,el('span',{className:'command-beer-copy'},text('strong',f.name),text('small',label),text('b',quantity),text('small',days),
-        text('small',f.supply_type==='purchased'?'Purchased beer':'House production'),text('small',f.provisional?'Provisional forecast':(f.status??'unavailable').replaceAll('_',' '))));
+        text('small',f.supply_type==='purchased'?'Purchased beer':f.supply_type==='brewed'?'House production':'Supply type not confirmed'),text('small',f.provisional?'Provisional forecast':(f.status??'unavailable').replaceAll('_',' '))));
     button.addEventListener('click',()=>select(f,index));
     buttons.push(button);
   });
@@ -583,7 +585,28 @@ async function inventory() {
     return [formatTimestamp(e.occurred_at),beers.find(b=>b.id===e.beer_id)?.name,e.stock_type,
       e.kind+(deleted?' (deleted)':''),e.original_unit && e.original_quantity != null ? el('div',{},text('strong',e.original_quantity+' '+e.original_unit),text('p',liters(e.volume_ml))) : el('div',{},text('span',liters(e.volume_ml)),text('p','Legacy / original unit unknown')),e.note,controls];
   });
-  return [text('h2','Inventory'),inventoryVisuals(data.stocks.filter(s=>s.physical_pool!==false),events,beers,forecastData.forecasts??[]),text('p','Counts are physical baselines. Enter distribution only if it is not recorded in the POS.'),
+  const physical=data.stocks.filter(s=>s.physical_pool!==false);
+  const forecasts=forecastData.forecasts??[];
+  const pools=physical.map(stock=>{
+    const forecast=forecasts.find(f=>f.beer_id===stock.beer_id&&f.stock_type===stock.stock_type);
+    const beer=beers.find(b=>b.id===stock.beer_id);
+    return {...forecast,name:stock.name,beer_id:stock.beer_id,stock_type:stock.stock_type,stock_ml:stock.volume_ml,
+      keg_ml:stock.keg_ml??forecast?.keg_ml??beer?.keg_ml,can_ml:stock.can_ml??forecast?.can_ml??beer?.can_ml,
+      supply_type:forecast?.supply_type??beer?.supply_type};
+  });
+  const recordCount=pool=>{
+    editor.elements.beer_id.value=String(pool.beer_id);
+    stockInput.value=pool.stock_type;
+    editor.elements.kind.value='count';
+    input.value='';
+    editor.elements.note.value='';
+    updateUnits();
+    editor.scrollIntoView({block:'nearest'});
+    input.focus();
+  };
+  return [text('h2','Inventory'),beerCommandCards(pools,choices.length?recordCount:null),
+    ...(choices.length?[editor]:[text('p','Add beers before recording stock.')]),
+    inventoryVisuals(physical,events,beers,forecasts),text('p','Counts are physical baselines. Enter distribution only if it is not recorded in the POS.'),
     table(['Beer','Stock','Volume','Sixtel equivalents','Counted at'],data.stocks.filter(s=>s.physical_pool!==false).map(s=>[s.name,s.stock_type,liters(s.volume_ml),s.stock_type==='draft'&&s.volume_ml!=null?(s.volume_ml/s.keg_ml).toFixed(2):null,formatTimestamp(s.counted_at)])),
     data.unmapped_variants.length ? el('section',{className:'warning'},
       text('p','Unmapped products (POS names; IDs shown only when catalog names are unavailable):'),
@@ -592,7 +615,6 @@ async function inventory() {
           el('button',{type:'button',textContent:'Map product',
             ariaLabel:'Map '+item.display_name,onclick:()=>render('POS mappings')}))))) :
       text('p','No unmapped receipts reported.'),
-    ...(choices.length ? [editor] : [text('p','Add beers before recording stock.')]),
     text('h3','Recent inventory events'),table(['Date','Beer','Stock','Event','Volume','Note','Actions'],eventRows),...editSections];
 }
 
