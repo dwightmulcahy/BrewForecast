@@ -239,7 +239,7 @@ async function overview() {
     ...(rows.length?[forecastGraph([{label:'Observed monthly volume',points:rows.map(r=>({date:r.month,value:r.total_ml/1000}))}],'L',Math.max(1,Math.round((Date.parse(rows.at(-1).month)-Date.parse(rows[0].month))/86400000)+1))]:[text('p','No complete monthly sales history.')]));
   return [text('h2','Brewery overview'),text('p','As of '+forecast.as_of+' · Costa Rica calendar. Volumes in liters; sales and physical inventory are independent.'),kpis,priorities,
     beerCommandCards(forecast.forecasts),sales,
-    el('details',{className:'command-panel'},text('summary','POS synchronization and diagnostics'),manualSyncControl(worker),
+    el('details',{className:'command-panel',open:true},text('summary','POS synchronization and diagnostics'),manualSyncControl(worker),
       text('p',forecast.unmapped_variants.length+' unmapped POS variants · '+forecast.invalid_receipt_count+' invalid receipts'))];
 }
 
