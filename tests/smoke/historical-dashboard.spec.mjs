@@ -66,7 +66,7 @@ test('historical dashboard displays actual imported volumes and comparable month
   await expect(page.getByRole('heading',{name:'Comparable year-to-date sales'})).toBeVisible();
   const heatmap=page.locator('.seasonal-heatmap');
   await expect(heatmap.getByRole('heading',{name:'Seasonal sales heatmap'})).toBeVisible();
-  const year2025=heatmap.getByRole('row').filter({has:heatmap.getByRole('cell',{name:'2025',exact:true})});
+  const year2025=heatmap.locator('tbody tr').filter({hasText:/^2025/});
   await expect(year2025.getByRole('cell').nth(1)).toHaveText('30.00 L');
   await expect(year2025.getByRole('cell').nth(2)).toHaveText('0.00 L');
   await expect(year2025.getByRole('cell').nth(3)).toHaveText('Missing');
