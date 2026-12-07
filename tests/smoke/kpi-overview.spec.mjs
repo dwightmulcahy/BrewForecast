@@ -29,6 +29,8 @@ test('overview distinguishes recorded volumes from missing data', async ({page})
   await expect(page.getByText('1 of 2 stock records counted')).toBeVisible();
   await expect(page.getByText('0.00 L',{exact:true})).toBeVisible();
   await expect(page.getByText('Failures: 2')).toBeVisible();
+  await page.getByText('1 uncounted stock pool',{exact:true}).click();
+  await page.getByRole('button',{name:'Select Test beer Draft'}).click();
   await expect(page.getByRole('button',{name:'Select Test beer Draft'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Test beer · Depletion forecast'})).toBeVisible();
   await page.getByText('Supply details',{exact:true}).click();
