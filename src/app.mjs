@@ -848,8 +848,11 @@ async function production() {
     const editor=el('details',{className:'editor batch-actions'},text('summary','Batch '+b.id+' · '+name+' · '+b.status+' · '+b.ready_date),
       ...(actions.length?actions:[text('p','This batch is closed; no production actions available.')]));
     const progress=el('ol',{className:'batch-stages',ariaLabel:'Reported production stage'},
-      ...stages.map((stage,index)=>el('li',{className:b.status==='cancelled'?'':index===stageIndex?'batch-current':index<stageIndex?'batch-past':'',
-        ...(index===stageIndex?{'aria-current':'step'}:{})},stage)));
+      ...stages.map((stage,index)=>{
+        const item=el('li',{className:b.status==='cancelled'?'':index===stageIndex?'batch-current':index<stageIndex?'batch-past':''},stage);
+        if(index===stageIndex)item.setAttribute('aria-current','step');
+        return item;
+      }));
     return el('article',{className:'command-panel batch-card'},
       el('div',{className:'batch-heading'},text('h4',name+' · Batch '+b.id),text('strong',b.status)),
       ...(b.status==='cancelled'?[text('p','Cancelled batch')]:[progress]),
