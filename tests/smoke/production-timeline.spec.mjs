@@ -16,6 +16,12 @@ test('equipment schedule shows inclusive reservations, overlap and historical pl
   await page.clock.setFixedTime(new Date('2026-12-07T18:00:00Z'));
   await page.goto('/');
   await openView(page,'Production');
+  const batchCards=page.locator('.batch-card');
+  await expect(batchCards).toHaveCount(3);
+  const current=batchCards.filter({has:page.getByRole('heading',{name:'Test IPA · Batch 2',exact:true})});
+  await expect(current.locator('[aria-current="step"]')).toHaveText('fermenting');
+  await expect(current.getByText('Planned ready: 2026-12-12',{exact:true})).toBeVisible();
+  await expect(current.getByText('Fermenter: Test fermenter · Brite: Test brite',{exact:true})).toBeVisible();
   const vessels=page.locator('.vessel-card');
   await expect(vessels).toHaveCount(3);
   const fermenter=vessels.filter({has:page.getByRole('heading',{name:'Test fermenter',exact:true})});
