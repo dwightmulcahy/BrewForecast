@@ -652,6 +652,31 @@ async function mappings() {
     }),...(items.length ? [] : [text('p','No POS variants imported yet.')])];
 }
 
+function productionVessels(equipment,batches,beers) {
+  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Costa_Rica',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  const active=batches.filter(b=>!['completed','cancelled'].includes(b.status));
+  const cards=equipment.filter(e=>['fermenter','brite'].includes(e.kind)).map(e=>{
+    const reservations=active.filter(b=>b[e.kind+'_id']===e.id).map(b=>({
+      batch:b,from:e.kind==='fermenter'?b.brew_date:b.transfer_date,to:e.kind==='fermenter'?b.transfer_date:b.ready_date
+    })).sort((a,b)=>a.from.localeCompare(b.from));
+    const current=reservations.filter(r=>r.from<=today&&r.to>=today);
+    const reported=reservations.filter(r=>r.batch.status===(e.kind==='fermenter'?'fermenting':'conditioning'));
+    const future=reservations.filter(r=>r.from>today);
+    const conflict=reservations.some((r,i)=>reservations.slice(i+1).some(o=>r.from<=o.to&&o.from<=r.to));
+    const state=!e.active?'Inactive':conflict?'Reservation conflict':current.length?'Reserved today':'No reservation today';
+    return el('article',{className:'command-panel vessel-card'+(conflict?' vessel-conflict':'')},
+      el('div',{className:'vessel-heading'},el('span',{className:'vessel-symbol',ariaHidden:'true'},text('span',e.kind==='fermenter'?'FV':'BT')),
+        el('div',{},text('h4',e.name),text('p',e.kind+' · '+liters(e.capacity_ml)),text('strong',state))),
+      text('p','Reported stage: '+(reported.length?reported.map(r=>(beers.find(b=>b.id===r.batch.beer_id)?.name??'Unknown beer')+' · '+r.batch.status).join(', '):'None recorded')),
+      text('p','Next reservation: '+(future.length?future[0].from+' · '+(beers.find(b=>b.id===future[0].batch.beer_id)?.name??'Unknown beer'):'None scheduled')),
+      ...current.map(r=>text('p','Reserved: '+(beers.find(b=>b.id===r.batch.beer_id)?.name??'Unknown beer')+' through '+r.to)));
+  });
+  const stages=['planned','brewing','fermenting','conditioning'];
+  return el('section',{className:'command-section'},text('h3','Vessel status'),text('p','Reservations are planned dates. Reported batch stages do not verify actual vessel occupancy or fill level.'),
+    el('div',{className:'command-kpis'},...stages.map(stage=>el('article',{className:'command-kpi'},text('h3',stage),text('strong',String(active.filter(b=>b.status===stage).length))))),
+    ...(cards.length?[el('div',{className:'command-beers'},...cards)]:[text('p','No fermenters or brite tanks configured.')]));
+}
+
 function productionTimeline(equipment,batches,beers) {
   const dayMs=86400000;
   const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Costa_Rica',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -738,7 +763,7 @@ async function production() {
     if(active) actions.push(form('Cancel batch',[],'Cancel batch',()=>{if(!confirm('Cancel this production batch?')) throw new Error('Cancellation aborted.'); return api('production/batches/'+b.id+'/status','POST',{status:'cancelled'});}));
     return el('details',{className:'editor'},text('summary','Batch '+b.id+' · '+(beers.find(x=>x.id===b.beer_id)?.name??'Beer')+' · '+b.status+' · '+b.ready_date),...actions);
   });
-  return [text('h2','Production scheduling'),productionTimeline(equipment,batches,beers),text('p','Planned batches reserve equipment by date. Only completed packaging increases physical stock. Record opening stock counts before packaging.'),
+  return [text('h2','Production scheduling'),productionVessels(equipment,batches,beers),productionTimeline(equipment,batches,beers),text('p','Planned batches reserve equipment by date. Only completed packaging increases physical stock. Record opening stock counts before packaging.'),
     table(['Batch','Beer','Brew','Transfer','Ready','Fermenter','Brite','Status'],batches.map(b=>[b.id,beers.find(x=>x.id===b.beer_id)?.name,b.brew_date,b.transfer_date,b.ready_date,equipment.find(e=>e.id===b.fermenter_id)?.name,equipment.find(e=>e.id===b.brite_id)?.name,b.status])),
     ...(choices.length?[batchForm({})]:[text('p','Add an active beer first.')]),...nodes,text('h3','Equipment configuration'),
     ...equipment.map(e=>el('details',{className:'editor'},text('summary',e.name+' · '+liters(e.capacity_ml)),form('Equipment settings',[field('Capacity (mL)','capacity_ml','number',e.capacity_ml),field('Active','active','checkbox',e.active)],'Save equipment',f=>api('production/equipment/'+e.id,'PUT',{capacity_ml:Number(f.capacity_ml.value),active:f.active.checked}))))];
