@@ -15,6 +15,7 @@ test('accuracy charts show aligned actuals predictions and errors',async ({page}
   });
   await page.goto('/');
   await openView(page,'Historical sales');
+  await page.getByRole('tab',{name:'Forecast Accuracy'}).click();
   await page.getByText('Actual versus predicted monthly sales',{exact:true}).click();
   await expect(page.getByText('Actual: 10.00 L',{exact:true})).toBeVisible();
   await expect(page.getByText('Absolute error: 0.50 L',{exact:true})).toBeVisible();
