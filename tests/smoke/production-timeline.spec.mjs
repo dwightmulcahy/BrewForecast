@@ -13,6 +13,7 @@ test('equipment schedule shows inclusive reservations, overlap and historical pl
     if(path.endsWith('/beers')) return route.fulfill({json:[{id:1,name:'Test IPA',active:true}]});
     return route.fulfill({json:{forecasts:[],unmapped_variants:[],as_of:'2026-12-06'}});
   });
+  await page.clock.setFixedTime(new Date('2026-12-07T18:00:00Z'));
   await page.goto('/');
   await openView(page,'Production');
   const vessels=page.locator('.vessel-card');
@@ -20,6 +21,9 @@ test('equipment schedule shows inclusive reservations, overlap and historical pl
   const fermenter=vessels.filter({has:page.getByRole('heading',{name:'Test fermenter',exact:true})});
   await expect(fermenter.getByText('Reservation conflict',{exact:true})).toBeVisible();
   await expect(fermenter.getByText('Reported stage: Test IPA · fermenting',{exact:true})).toBeVisible();
+  const brite=vessels.filter({has:page.getByRole('heading',{name:'Test brite',exact:true})});
+  await expect(brite.getByText('Next reservation: 2026-12-10 · Test IPA',{exact:true})).toBeVisible();
+  await expect(brite.getByText('Reported stage: None recorded',{exact:true})).toBeVisible();
   await expect(vessels.filter({has:page.getByRole('heading',{name:'Spare fermenter',exact:true})}).getByText('Inactive',{exact:true})).toBeVisible();
   await page.getByLabel('Schedule start').fill('2026-12-06');
   await page.getByLabel('Schedule days').selectOption('14');
