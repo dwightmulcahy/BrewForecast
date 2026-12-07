@@ -23,7 +23,7 @@ test('operator can queue and refresh manual sync status',async ({page})=>{
     return route.fulfill({json:{}});
   });
   await page.goto('/');
-  await page.getByRole('button',{name:'Overview',exact:true}).click();
+  await page.getByRole('button',{name:'Dashboard',exact:true}).click();
   await expect(page.getByText('Manual sync: idle',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Sync Now',exact:true}).click();
   await expect(page.getByText('Manual sync: queued',{exact:true})).toBeVisible();
