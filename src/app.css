@@ -182,3 +182,15 @@ dialog.about .about-brand h2 { margin:0; font-size:24px; }
 .batch-stages .batch-past { border-color:var(--accent); color:var(--ink); }
 .batch-stages .batch-current { background:var(--accent); color:var(--on-accent); font-weight:700; }
 .batch-actions { margin-bottom:0; min-width:0; }
+
+/* Keep intrinsic widths contained while preserving local table scrolling. */
+.workspace, .workspace section, .workspace article, .workspace details, .workspace form { min-width:0; }
+.workspace svg, .workspace textarea, .workspace input, .workspace select { max-width:100%; }
+@media(max-width:480px) {
+  .header-nav .nav-group { position:static; }
+  .header-nav { position:relative; }
+  .header-nav .nav-group .nav-options { left:0; right:0; top:100%; min-width:0; }
+  .topbar .theme-picker { min-width:0; max-width:100%; margin-inline-start:0; }
+  .theme-picker select { min-width:0; max-width:100%; }
+  .about-kv { grid-template-columns:minmax(0,1fr) minmax(0,1.5fr); }
+}
