@@ -1035,6 +1035,29 @@ async function historicalDashboard() {
   const minimum = Math.min(0,...rows.map(r=>r.total_ml));
   const maximum = Math.max(1,...rows.map(r=>r.total_ml));
   nodes.push(text('h3','Monthly volume trend'),el('div',{className:'editor'},...rows.map(r=>el('div',{},text('span',r.month.slice(0,7)+' · '+liters(r.total_ml)),el('meter',{min:minimum,max:maximum,value:r.total_ml,ariaLabel:r.month.slice(0,7)+' sold volume'})))));
+  const channelChart=el('section',{className:'editor channel-stacks'},text('h3','Monthly sales by measured channel'),
+    text('p','Positive sales stack to the right; negative net volumes stack to the left. Incomplete months show observed volumes only.'));
+  const colors=['#2563eb','#059669','#d97706'];
+  const magnitude=(r,sign)=>channels.reduce((sum,c)=>sum+(Number.isFinite(r[c[2]])?Math.max(0,sign*r[c[2]]):0),0);
+  const scale=Math.max(1,...rows.flatMap(r=>[magnitude(r,1),magnitude(r,-1)]));
+  for(const r of rows){
+    const label=r.month.slice(0,7);
+    const bar=el('div',{});bar.style.display='flex';bar.style.minHeight='1rem';
+    for(const sign of [-1,1]){
+      const half=el('div',{});half.style.cssText='display:flex;width:50%;'+(sign<0?'justify-content:flex-end;border-right:1px solid currentColor;':'');
+      channels.forEach((c,i)=>{
+        const v=r[c[2]];
+        if(!Number.isFinite(v)||sign*v<=0)return;
+        const segment=el('span',{title:c[1]+': '+liters(v)});
+        segment.style.cssText='background:'+colors[i]+';width:'+100*Math.abs(v)/scale+'%';
+        half.append(segment);
+      });
+      bar.append(half);
+    }
+    channelChart.append(text('h4',label+' · '+r.status),bar,
+      text('p',channels.map(c=>c[1]+': '+liters(r[c[2]])).join(' · ')));
+  }
+  nodes.push(channelChart);
   const start=field('From month','from','month',rows[0].month.slice(0,7));
   const end=field('Through month','through','month',rows.at(-1).month.slice(0,7));
   const selectedChannel=field('Sales channel','channel','select','total_ml',[['total_ml','All channels'],...channels.map(c=>[c[2],c[1]])]);
