@@ -965,6 +965,7 @@ function historyVerification(rows=[]) {
         text('p','Draft: '+formatVolume(row.taproom_ml)+' · Kegs: '+formatVolume(row.distribution_keg_ml)+' · Cans: '+formatVolume(row.distribution_can_ml)),
         text('p','Observed dates: '+(row.first_receipt_day||'None')+' to '+(row.last_receipt_day||'None')),
         text('p','Unmapped lines: '+row.unmapped_lines+' · Invalid lines: '+row.invalid_lines));
+      if(row.reconciliation_blockers?.includes('initial_month_coverage_unknown')) review.append(text('p','Automatic reconciliation is unavailable because initial POS history starts after the first day of this month. Compare the full month with an independent report or import complete historical totals.'));
       if(row.status==='reconciled') review.append(text('p','Automatically reconciled. Included in historical forecasting when eligible. Independent verification is optional.'));
       if (row.status==='complete') {
         review.append(text('p',row.confirmed_zero?'Confirmed zero net sales.':'Verified complete month.'),
@@ -1017,7 +1018,39 @@ function historyVerification(rows=[]) {
         review.append(text('p','Cannot verify: complete the sync and resolve receipt diagnostics.'),text('p','Independent verification is blocked until the issues below are resolved. No approval has been recorded.'));
         const reasons={month_in_progress:'Month is still in progress',sync_before_month_end:'POS sync has not reached month end',invalid_receipts:'Invalid receipts require attention',unmapped_lines:'Map or ignore the unmapped products',invalid_lines:'Invalid receipt quantities require attention'};
         for(const reason of row.verification_blockers??[]) review.append(text('p',reasons[reason]??reason));
-        if(row.unmapped_lines) review.append(el('button',{type:'button',textContent:'Open POS mappings',onclick:()=>render('POS mappings')}));
+        if(row.unmapped_lines) {
+          const resolver=el('section',{className:'editor'},text('h4','Resolve unmapped products'),
+            text('p','Mappings apply to all historical receipts for the selected variant and may affect calculated stock. Only exclude products that are not beer.'));
+          review.append(resolver);
+          const products=row.unmapped_products??[];
+          if(products.length){
+            try {
+              const [variants,beers]=await Promise.all([api('pos/variants'),api('beers')]);
+              const choices=[['','Select beer'],...beers.map(b=>[b.id,b.name])];
+              for(const item of products){
+                const v=variants.find(v=>v.variant_id===item.variant_id);
+                const label=[v?.item_name??item.item_name,v?.variant?.sku??item.sku,v?.variant?.option1_value,v?.variant?.option2_value,v?.variant?.option3_value].filter(Boolean).join(' · ')||item.variant_name||item.variant_id||'Missing variant ID';
+                const entry=el('article',{className:'editor'},text('h5',label),
+                  text('p',item.line_count+' receipt lines · '+item.first_day+' to '+item.last_day));
+                resolver.append(entry);
+                if(!v||v.mapping){
+                  entry.append(text('p',v?.mapping?'Mapping already exists; review this month again.':'Variant is absent from the POS catalog. Sync the catalog or review the original receipt.'));
+                  continue;
+                }
+                const save=payload=>api('pos/mappings/'+encodeURIComponent(v.variant_id),'PUT',payload);
+                const options={feedback,afterSave:()=>loadReview(true)};
+                entry.append(form('Map '+label,[field('Beer','beer_id','select','',choices),
+                  field('Channel','channel','select','draft',[['draft','Draft'],['can','Cans'],['distribution','Distribution kegs']]),
+                  field('Serving volume (mL)','serving_ml','number','')],'Save mapping',f=>save({beer_id:Number(f.beer_id.value),channel:f.channel.value,serving_ml:Number(f.serving_ml.value)}),options),
+                  form('Exclude '+label,[field('Confirm this is not beer','confirm','checkbox',false)],'Not a beer',f=>{
+                    if(!f.confirm.checked)throw new Error('Confirm this product is not beer before excluding it.');
+                    return save({channel:'ignored'});
+                  },options));
+              }
+            } catch(error){resolver.append(text('p','Unable to load mapping controls: '+error.message));}
+          }else resolver.append(text('p','No product details returned. Refresh POS history or open the mapping list.'));
+          resolver.append(el('button',{type:'button',textContent:'Open POS mappings',onclick:()=>render('POS mappings')}));
+        }
       }
     } catch (error) { review.replaceChildren(text('p',error.message));if(preserveFeedback)throw error; }
     finally { button.disabled=false; }

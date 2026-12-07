@@ -24,6 +24,7 @@ def pos_monthly_observations(db, *, now=None, requested_month=None):
     months = defaultdict(lambda: {"quantities": defaultdict(Decimal),
                                  "first_receipt_day": None, "last_receipt_day": None,
                                  "unmapped_lines": 0, "invalid_lines": 0, "receipt_hashes": []})
+    unmapped_details = {}
     invalid_receipts = 0
     for row in db.execute("SELECT record_id,payload FROM pos_records WHERE resource='receipts' ORDER BY record_id"):
         receipt = json.loads(row["payload"])
@@ -56,6 +57,15 @@ def pos_monthly_observations(db, *, now=None, requested_month=None):
                 continue
             if channel not in CHANNELS:
                 bucket["unmapped_lines"] += 1
+                if month == requested_month:
+                    identity = line.get("variant_id")
+                    detail = unmapped_details.setdefault(identity, {
+                        "variant_id": identity, "item_name": line.get("item_name"),
+                        "variant_name": line.get("variant_name"), "sku": line.get("sku"),
+                        "line_count": 0, "first_day": iso, "last_day": iso})
+                    detail["line_count"] += 1
+                    detail["first_day"] = min(detail["first_day"], iso)
+                    detail["last_day"] = max(detail["last_day"], iso)
                 continue
             try:
                 quantity = Decimal(str(line.get("quantity")))
@@ -98,6 +108,8 @@ def pos_monthly_observations(db, *, now=None, requested_month=None):
         # Bind approval to the observed quantities, dates and mapping quality.
         # A late receipt or mapping correction must not silently preserve approval.
         result["fingerprint"] = sha256(json.dumps({"summary": result, "receipts": bucket["receipt_hashes"]}, sort_keys=True).encode()).hexdigest()
+        if month == requested_month:
+            result["unmapped_products"] = list(unmapped_details.values())
         approval = verified.get(result["month"])
         blockers = []
         if month >= today.replace(day=1):

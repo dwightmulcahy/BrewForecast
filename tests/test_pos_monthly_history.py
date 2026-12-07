@@ -90,6 +90,8 @@ def test_explicit_verification_zero_and_invalidation(tmp_path):
         row = client.get(url, auth=auth).json()
         assert row["status"] == "unverified"
         assert not row["can_verify"]
+        assert row["unmapped_products"] == [{"variant_id":"unknown","item_name":None,
+            "variant_name":None,"sku":None,"line_count":1,"first_day":"2025-01-02","last_day":"2025-01-02"}]
         assert client.delete(url, auth=auth, headers=headers).json() == {"revoked": True}
         assert client.get("/api/history/monthly/verification/2025-01-02", auth=auth).status_code == 422
 
@@ -180,3 +182,30 @@ def test_auto_reconcile_and_blockers(tmp_path):
         rows = {r["month"]:r for r in pos_monthly_observations(db,now=now)["rows"]}
         assert rows["2026-10-01"]["status"] == "reconciled"
         assert db.execute("SELECT COUNT(*) FROM pos_month_verification").fetchone()[0] == 0
+
+
+def test_review_groups_unmapped_products_only_for_requested_month(tmp_path):
+    from datetime import date
+    path = tmp_path / "db"
+    initialize(path)
+    with connection(path) as db:
+        for key, day, kind, cancelled in [("a","2025-01-02","SALE",False),
+                ("b","2025-01-03","REFUND",False),("c","2025-01-04","SALE",True),
+                ("d","2025-02-01","SALE",False)]:
+            receipt = {"receipt_date":day+"T12:00:00Z","receipt_type":kind,
+                "line_items":[{"variant_id":"v","item_name":"Snack","quantity":1}]}
+            if cancelled:
+                receipt["cancelled_at"] = day+"T13:00:00Z"
+            db.execute("INSERT INTO pos_records VALUES ('receipts',?,?,?)",(key,day,json.dumps(receipt)))
+        rows=pos_monthly_observations(db,requested_month=date(2025,1,1))["rows"]
+        assert rows[0]["unmapped_lines"] == 2
+        assert rows[0]["unmapped_products"][0]["line_count"] == 2
+        assert rows[0]["unmapped_products"][0]["item_name"] == "Snack"
+        assert rows[0]["unmapped_products"][0]["last_day"] == "2025-01-03"
+        assert "unmapped_products" not in rows[1]
+        original=pos_monthly_observations(db)["rows"][0]
+        assert original["fingerprint"] == rows[0]["fingerprint"]
+        db.execute("INSERT INTO product_mappings(variant_id,channel,serving_ml) VALUES ('v','ignored',0)")
+        corrected=pos_monthly_observations(db,requested_month=date(2025,1,1))["rows"][0]
+        assert corrected["unmapped_products"] == []
+        assert corrected["unmapped_lines"] == 0

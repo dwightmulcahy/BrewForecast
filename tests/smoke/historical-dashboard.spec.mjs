@@ -20,6 +20,13 @@ test('historical dashboard displays actual imported volumes and comparable month
   const missing={factors:null,years:[],status:'insufficient_history'};
   await page.route('**/api/**',async route=>{
     const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/pos/variants')) return route.fulfill({json:[{variant_id:'snack',item_name:'Test snack',variant:{},mapping:null}]});
+    if(path.endsWith('/beers')) return route.fulfill({json:[]});
+    if(path.endsWith('/pos/mappings/snack')){
+      expect(route.request().postDataJSON()).toEqual({channel:'ignored'});
+      blocked=false;
+      return route.fulfill({json:{channel:'ignored'}});
+    }
     if(path.includes('/verification/')) {
       if(path.endsWith('/compare')) {
         const report=route.request().postDataJSON();
@@ -42,7 +49,7 @@ test('historical dashboard displays actual imported volumes and comparable month
       }
       return route.fulfill({json:{status:verified?'complete':'unverified',can_verify:!blocked,
         fingerprint:'a'.repeat(64),total_ml:0,taproom_ml:0,distribution_keg_ml:0,distribution_can_ml:0,
-        unmapped_lines:0,invalid_lines:0,confirmed_zero:verified,verification_note:'External report matches'}});
+        unmapped_lines:blocked?1:0,unmapped_products:blocked?[{variant_id:'snack',item_name:'Test snack',line_count:1,first_day:'2025-03-01',last_day:'2025-03-01'}]:[],invalid_lines:0,confirmed_zero:verified,verification_note:'External report matches'}});
     }
     if(path.endsWith('/backtest')) return route.fulfill({json:{profiles:{
       taproom:{preferred_model:'historical_seasonal',models:{recent_daily_rate:{observations:12,mae_ml:1000,wape_pct:10,bias_ml:500},historical_seasonal:{observations:12,mae_ml:500,wape_pct:null,bias_ml:-100}}},
@@ -159,8 +166,11 @@ test('historical dashboard displays actual imported volumes and comparable month
   blocked=true;
   await page.getByRole('button',{name:'Review POS month'}).click();
   await expect(page.getByText('Cannot verify: complete the sync and resolve receipt diagnostics.')).toBeVisible();
-  blocked=false;
-  await page.getByRole('button',{name:'Review POS month'}).click();
+  await expect(page.getByRole('heading',{name:'Test snack',exact:true})).toBeVisible();
+  await page.getByLabel('Confirm this is not beer').check();
+  await page.getByRole('button',{name:'Not a beer',exact:true}).click();
+  await expect(page.getByRole('status',{name:'POS verification result'})).toHaveText('Saved.');
+  await expect(page.getByLabel('POS month to review')).toHaveValue('2025-03');
   await page.getByLabel('External report evidence (at least 10 characters)').fill('short');
   for(const label of ['External net draft pints','External net distribution kegs','External net cans']) await page.getByLabel(label,{exact:true}).fill('0');
   await page.getByRole('button',{name:'Verify month',exact:true}).click();
