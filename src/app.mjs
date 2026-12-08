@@ -242,16 +242,24 @@ async function overview() {
   const due=forecast.forecasts.filter(r=>r.status==='brew_now');
   const active=batches.filter(b=>!['completed','cancelled'].includes(b.status));
   const sync=worker.jobs?.['POS sync'];
+  const salesCard=el('article',{className:'command-kpi dashboard-sales-kpi'},
+    text('h3','Current month observed sales'),text('strong',month?formatVolume(month.total_ml):'No observations'),
+    text('p',month?month.month.slice(0,7)+' · '+month.source+' · '+month.status:'No current-month record; not a confirmed zero'),
+    el('div',{className:'previous-month-sales'},text('small','Last complete month'+(previous?' · '+previous.month.slice(0,7):'')),
+      text('span',previous?formatVolume(previous.total_ml):'Unavailable')));
+  const urgentCard=el('article',{className:'command-kpi supply-urgent-kpi '+(due.length?'has-urgent':'no-urgent')},
+    text('h3','Urgent supply recommendations'),text('strong',String(due.length)),
+    text('p',due.length?'Action required: brew or order now':'No urgent modeled recommendations'),
+    el('button',{type:'button',className:'command-action',textContent:'View supply priorities',onclick:()=>{
+      priorities.scrollIntoView({block:'start'});
+      priorities.querySelector('h3').setAttribute('tabindex','-1');
+      priorities.querySelector('h3').focus();
+    }}));
   const cards=[
-    ['Current month observed sales',month?formatVolume(month.total_ml):'No observations',month?month.month.slice(0,7)+' · '+month.source+' · '+month.status:'No current-month record; not a confirmed zero'],
-    ['Last complete month sales',previous?formatVolume(previous.total_ml):'Unavailable',previous?previous.month.slice(0,7)+' · '+previous.source:'No verified complete month'],
     ...groups.map(([type,volume,note])=>[type==='draft'?'Draft inventory':'Can inventory',volume,note]),
-    ['Urgent supply recommendations',String(due.length),'Stock types, not distinct beers; excludes conditional incoming stock'],
-    ['Active production batches',String(active.length),'Planned and in progress; not physical stock'],
-    ['Last successful POS sync',formatTimestamp(history.last_successful_sync),forecast.stale_sales?'Stale or missing receipt watermark':'Receipt watermark current; completeness not implied'],
-    ['POS worker status',sync?(sync.consecutive_failures?'Failures: '+sync.consecutive_failures:'No recorded consecutive failures'):'Unavailable',worker.state||'Unknown']
+    ['Active production batches',String(active.length),'Planned and in progress']
   ];
-  const kpis=el('div',{className:'command-kpis'},...cards.map(([label,value,detail])=>el('article',{className:'command-kpi'},text('h3',label),el('strong',{textContent:value}),text('p',detail))));
+  const kpis=el('div',{className:'command-kpis dashboard-kpis'},urgentCard,salesCard,...cards.map(([label,value,detail])=>el('article',{className:'command-kpi'},text('h3',label),el('strong',{textContent:value}),text('p',detail))));
   const priorities=el('section',{className:'command-panel command-priorities'},text('h3','Supply priorities'),
     ...(due.length?due.map(r=>el('article',{className:'priority-row'},el('div',{},text('strong',r.name+' · '+r.stock_type),text('p','Projected stockout: '+(r.stockout_date??'Unavailable')+' · Supply by: '+(r.brew_date??'Unavailable')),text('p',r.provisional?'Provisional':'History may be partial')),text('span',r.supply_type==='purchased'?'Order now':'Brew now'))):[text('p','No urgent modeled stock types; insufficient history does not imply adequate stock.')]),
     el('details',{},text('summary','Supply details'),table(['Beer','Stock type','Stockout','Supply by','Confidence'],due.map(r=>[r.name,r.stock_type,r.stockout_date,r.brew_date,r.provisional?'Provisional':'History may be partial']))));
@@ -259,7 +267,10 @@ async function overview() {
   const sales=el('section',{className:'command-panel'},text('h3','Monthly sales trend'),text('p','Complete reported months only; current partial month excluded.'),
     ...(rows.length?[forecastGraph([{label:'Observed monthly volume',points:rows.map(r=>({date:r.month,value:displayVolume(r.total_ml)}))}],volumeSymbol(),Math.max(1,Math.round((Date.parse(rows.at(-1).month)-Date.parse(rows[0].month))/86400000)+1),{monthly:true})]:[text('p','No complete monthly sales history.')]));
   return [text('h2','Brewery overview'),text('p','As of '+forecast.as_of+' · Costa Rica calendar. Volumes in '+volumeSymbol()+'; sales and physical inventory are independent.'),dashboardSupply(forecast.forecasts,forecast.as_of),kpis,priorities,sales,
-    el('details',{className:'command-panel',open:true},text('summary','POS synchronization and diagnostics'),manualSyncControl(worker),
+    el('details',{className:'command-panel',open:true},text('summary','POS synchronization and diagnostics'),
+      text('p','Last successful POS sync: '+formatTimestamp(history.last_successful_sync)),
+      text('p','POS worker status: '+(sync?(sync.consecutive_failures?'Failures: '+sync.consecutive_failures:'No recorded consecutive failures'):'Unavailable')+' · '+(worker.state||'Unknown')),
+      text('p',forecast.stale_sales?'Stale or missing receipt watermark':'Receipt watermark current; completeness not implied'),manualSyncControl(worker),
       text('p',forecast.unmapped_variants.length+' unmapped POS variants · '+forecast.invalid_receipt_count+' invalid receipts'))];
 }
 

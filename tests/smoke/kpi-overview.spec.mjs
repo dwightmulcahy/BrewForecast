@@ -18,6 +18,10 @@ test('overview distinguishes recorded volumes from missing data', async ({page})
   await page.goto('/');
   await page.getByRole('button',{name:'Dashboard',exact:true}).click();
   await expect(page.getByText('No observations',{exact:true})).toBeVisible();
+  const summary=page.locator('.dashboard-kpis');
+  await expect(summary.locator('.command-kpi')).toHaveCount(5);
+  await expect(summary.locator('.supply-urgent-kpi')).toHaveClass(/no-urgent/);
+  await expect(summary.getByText(/POS sync|POS worker/)).toHaveCount(0);
   await expect(page.getByText('Not counted',{exact:true})).toHaveCount(2);
   await expect(page.getByText('No urgent modeled stock types; insufficient history does not imply adequate stock.')).toBeVisible();
   empty=false;
@@ -28,7 +32,11 @@ test('overview distinguishes recorded volumes from missing data', async ({page})
   await expect(page.getByText('12.00 L',{exact:true})).toBeVisible();
   await expect(page.getByText('1 of 2 stock records counted')).toBeVisible();
   await expect(page.getByText('0.00 L',{exact:true})).toBeVisible();
-  await expect(page.getByText('Failures: 2')).toBeVisible();
+  await expect(page.getByText(/POS worker status: Failures: 2/)).toBeVisible();
+  await expect(summary.locator('.dashboard-sales-kpi')).toContainText('20.00 L');
+  await expect(summary.locator('.supply-urgent-kpi')).toHaveClass(/has-urgent/);
+  await summary.getByRole('button',{name:'View supply priorities'}).click();
+  await expect(page.getByRole('heading',{name:'Supply priorities'})).toBeFocused();
   await page.getByText('1 uncounted stock pool',{exact:true}).click();
   await page.getByRole('button',{name:'Select Test beer Draft'}).click();
   await expect(page.getByRole('button',{name:'Select Test beer Draft'})).toBeVisible();
