@@ -106,3 +106,23 @@ def test_count_pos_consumption_planned_supply_and_packaging_reconcile(tmp_path):
         assert not draft_forecast()["scheduled_receipts"]
         assert len(client.get("/api/inventory/events").json()) == 4
         assert client.get(url).json()[0]["status"] == "completed"
+
+
+def test_add_equipment_and_preserve_existing_vessel_ids(tmp_path):
+    with TestClient(create_app(tmp_path / "db")) as client:
+        url = "/api/production/equipment"
+        original = client.get(url).json()
+        vessel = {"name": " FV 6 ", "kind": "fermenter", "capacity_ml": 1173478}
+        response = client.post(url, json=vessel, headers=HEADERS)
+        assert response.status_code == 201
+        added = response.json()
+        assert added["name"] == "FV 6"
+        assert added["kind"] == "fermenter"
+        assert added["capacity_ml"] == 1173478
+        assert client.post(url, json={**vessel, "name": "fv 6"}, headers=HEADERS).status_code == 409
+        for invalid in ({"name": " "}, {"kind": "invalid"}, {"capacity_ml": 0}):
+            assert client.post(url, json={**vessel, **invalid}, headers=HEADERS).status_code == 422
+        assert client.put(f"{url}/{added['id']}", json={"capacity_ml": 821434, "active": False}, headers=HEADERS).status_code == 200
+        result = client.get(url).json()
+        assert result[:-1] == original
+        assert not result[-1]["active"]

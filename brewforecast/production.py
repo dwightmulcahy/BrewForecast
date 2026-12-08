@@ -16,6 +16,18 @@ class Equipment(BaseModel):
     active: bool = True
 
 
+class NewEquipment(Equipment):
+    name: str = Field(min_length=1, max_length=100)
+    kind: Literal["brewhouse", "fermenter", "brite"]
+
+    @model_validator(mode="after")
+    def clean_name(self):
+        self.name = self.name.strip()
+        if not self.name:
+            raise ValueError("Equipment name required")
+        return self
+
+
 class Batch(BaseModel):
     batch_key: str = Field(min_length=1, max_length=100)
     beer_id: int = Field(gt=0)
@@ -85,6 +97,18 @@ def production_router(database):
     def equipment():
         with connection(database) as db:
             return [dict(r) for r in db.execute("SELECT * FROM equipment ORDER BY id")]
+
+    @router.post("/equipment", status_code=201)
+    def create_equipment(config: NewEquipment):
+        with connection(database) as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT id FROM equipment WHERE name=? COLLATE NOCASE", (config.name,)).fetchone():
+                raise HTTPException(409, "Equipment name already used")
+            cursor = db.execute("INSERT INTO equipment(name,kind,capacity_ml,active) VALUES (?,?,?,?)",
+                                (config.name, config.kind, config.capacity_ml, config.active))
+            result = dict(db.execute("SELECT * FROM equipment WHERE id=?", (cursor.lastrowid,)).fetchone())
+        log_event("equipment_updated", equipment_id=result["id"])
+        return result
 
     @router.put("/equipment/{ident}")
     def update_equipment(ident: int, config: Equipment):

@@ -1460,9 +1460,27 @@ async function operationalLogs() {
     el('div',{className:'editor'},el('div',{className:'fields'},source,severity,live),refresh,older,exportButton),notice,output];
 }
 
+async function equipmentSettings() {
+  const equipment=await api('production/equipment');
+  const kinds=[['brewhouse','Brewhouse'],['fermenter','Fermenters'],['brite','Brite tanks']];
+  const capacityField=value=>{
+    const control=field('Capacity (US bbl)','capacity_bbl','number',value/volumeUnits.bbl.factor);
+    const input=control.querySelector('input');
+    input.step='any';input.min='0.001';
+    return control;
+  };
+  const capacity=f=>Math.round(Number(f.capacity_bbl.value)*volumeUnits.bbl.factor);
+  return [text('h2','Brewery equipment'),text('p','Configure capacity and active vessel counts. Add equipment to expand capacity; deactivate unused vessels rather than deleting historical records. Active reservations protect equipment from incompatible changes.'),
+    el('div',{className:'command-kpis'},...kinds.map(([kind,label])=>el('article',{className:'command-kpi'},text('h3',label),
+      text('strong',String(equipment.filter(e=>e.kind===kind&&e.active).length)),text('p','Active vessels')))),
+    form('Add equipment',[field('Equipment name','name'),field('Equipment type','kind','select','fermenter',kinds),capacityField(Math.round(7*volumeUnits.bbl.factor)),field('Active','active','checkbox',true)],'Add equipment',f=>api('production/equipment','POST',{name:f.name.value,kind:f.kind.value,capacity_ml:capacity(f),active:f.active.checked})),
+    ...kinds.map(([kind,label])=>el('section',{},text('h3',label),...equipment.filter(e=>e.kind===kind).map(e=>el('details',{className:'editor'},text('summary',e.name+' · '+(e.capacity_ml/volumeUnits.bbl.factor).toFixed(2)+' bbl'+(e.active?'':' · Inactive')),
+      form('Equipment settings',[capacityField(e.capacity_ml),field('Active','active','checkbox',e.active)],'Save equipment',f=>api('production/equipment/'+e.id,'PUT',{capacity_ml:capacity(f),active:f.active.checked}))))))];
+}
+
 function settingsWorkspace() {
   const groups=[
-    ['Brewery configuration',[['Beers','Beer configuration','Manage house and purchased beers, serving formats, lead times and inventory policies.']]],
+    ['Brewery configuration',[['Beers','Beer configuration','Manage house and purchased beers, serving formats, lead times and inventory policies.'],['Brewery equipment','Brewery equipment','Configure brewhouse capacity, fermenters and brite tanks.']]],
     ['Point of sale',[['POS mappings','Product mappings','Map Loyverse variants to beer or exclude non-beer products.'],['POS monitor','POS synchronization','Inspect worker health and receipt synchronization.']]],
     ['Data and diagnostics',[['Historical import','Historical sales import','Preview and import monthly sales records.'],['Logs','Operational logs','Review synchronization and application diagnostics.']]]
   ];
@@ -1472,13 +1490,13 @@ function settingsWorkspace() {
         text('h4',label),text('p',description),el('button',{type:'button',className:'primary',textContent:'Open '+label,onclick:()=>render(view)}))))))];
 }
 
-const views = {Overview:overview,'Settings home':settingsWorkspace,'POS monitor':posMonitor,'Logs':operationalLogs,Forecasts:forecasts,Inventory:inventory,Beers:beers,'POS mappings':mappings,Production:production,'Historical import':historicalImport,'Historical sales':historicalDashboard};
+const views = {Overview:overview,'Settings home':settingsWorkspace,'Brewery equipment':equipmentSettings,'POS monitor':posMonitor,'Logs':operationalLogs,Forecasts:forecasts,Inventory:inventory,Beers:beers,'POS mappings':mappings,Production:production,'Historical import':historicalImport,'Historical sales':historicalDashboard};
 const nav = el('nav',{className:'header-nav',ariaLabel:'Brewery operations'});
 const groups = [
   ['Beers & Inventory',['Inventory','Forecasts']],
   ['Production',['Production']],
   ['Analytics',['Historical sales']],
-  ['Settings',['Settings home','Beers','POS mappings','POS monitor','Historical import','Logs']]
+  ['Settings',['Settings home','Brewery equipment','Beers','POS mappings','POS monitor','Historical import','Logs']]
 ];
 const viewButton = name => el('button',{type:'button',className:'nav-view',textContent:name==='Overview'?'Dashboard':name,onclick:()=>{
   for(const group of nav.querySelectorAll('details')) group.open=false;

@@ -17,7 +17,7 @@ test('branded header exposes grouped navigation and About on desktop and mobile'
   for(const [label,names] of [
     ['Beers & Inventory',['Inventory','Forecasts']],
     ['Analytics',['Historical sales']],
-    ['Settings',['Settings home','Beers','POS mappings','POS monitor','Historical import','Logs']]
+    ['Settings',['Settings home','Brewery equipment','Beers','POS mappings','POS monitor','Historical import','Logs']]
   ]){
     const group=nav.locator('details').filter({has:page.locator('summary').filter({hasText:new RegExp('^'+label+'$')})});
     await group.locator('summary').click();
@@ -50,6 +50,20 @@ test('branded header exposes grouped navigation and About on desktop and mobile'
   await expect(page.getByRole('heading',{name:'Brewery settings',exact:true})).toBeFocused();
   for(const label of ['Beer configuration','Product mappings','POS synchronization','Historical sales import','Operational logs'])
     await expect(page.getByRole('button',{name:'Open '+label,exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Open Brewery equipment',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Brewery equipment',exact:true})).toBeVisible();
+  const add=page.locator('form').first();
+  await add.getByLabel('Equipment name').fill('Responsive test FV '+Date.now());
+  await add.getByLabel('Capacity (US bbl)').fill('7.5');
+  await add.getByRole('button',{name:'Add equipment',exact:true}).click();
+  await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
+  const vessel=page.locator('details').filter({hasText:'Responsive test FV'}).last();
+  await vessel.locator('summary').click();
+  await vessel.getByLabel('Active',{exact:true}).uncheck();
+  await vessel.getByRole('button',{name:'Save equipment'}).click();
+  await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
+  await nav.getByText('Settings',{exact:true}).click();
+  await nav.getByRole('button',{name:'Settings home',exact:true}).click();
   await page.getByRole('button',{name:'Open Beer configuration',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Beer configuration',exact:true})).toBeVisible();
   await expect(nav.locator('details.active summary')).toHaveText('Settings');
