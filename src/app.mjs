@@ -258,13 +258,37 @@ async function overview() {
   const rows=history.rows.filter(r=>r.month<currentMonth&&['complete','reconciled'].includes(r.status)&&Number.isFinite(r.total_ml)).slice(-12);
   const sales=el('section',{className:'command-panel'},text('h3','Monthly sales trend'),text('p','Complete reported months only; current partial month excluded.'),
     ...(rows.length?[forecastGraph([{label:'Observed monthly volume',points:rows.map(r=>({date:r.month,value:displayVolume(r.total_ml)}))}],volumeSymbol(),Math.max(1,Math.round((Date.parse(rows.at(-1).month)-Date.parse(rows[0].month))/86400000)+1),{monthly:true})]:[text('p','No complete monthly sales history.')]));
-  return [text('h2','Brewery overview'),text('p','As of '+forecast.as_of+' · Costa Rica calendar. Volumes in '+volumeSymbol()+'; sales and physical inventory are independent.'),kpis,priorities,
-    beerCommandCards(forecast.forecasts),sales,
+  return [text('h2','Brewery overview'),text('p','As of '+forecast.as_of+' · Costa Rica calendar. Volumes in '+volumeSymbol()+'; sales and physical inventory are independent.'),dashboardSupply(forecast.forecasts,forecast.as_of),kpis,priorities,sales,
     el('details',{className:'command-panel',open:true},text('summary','POS synchronization and diagnostics'),manualSyncControl(worker),
       text('p',forecast.unmapped_variants.length+' unmapped POS variants · '+forecast.invalid_receipt_count+' invalid receipts'))];
 }
 
-function beerCommandCards(rows, onRecord = null) {
+function dashboardSupply(rows, asOf) {
+  const pools=rows.filter(r=>r.physical_pool!==false);
+  const selected=new Set(pools);
+  const horizon=field('Supply projection horizon','horizon','select',90,[[30,'30 days'],[60,'60 days'],[90,'90 days'],[180,'180 days']]);
+  const output=el('div',{});
+  const draw=()=>{
+    const days=Number(horizon.querySelector('select').value);
+    const active=pools.filter(r=>selected.has(r));
+    const known=active.filter(r=>Number.isFinite(r.stock_ml));
+    const series=known.map(r=>{
+      const trajectory=r.provisional?[]:(r.depletion_trajectory??[]);
+      return {label:r.name+' · '+(r.shared_keg_inventory?'Shared keg stock':r.stock_type)+(trajectory.length?'':' (counted stock only)'),
+        colorIndex:pools.indexOf(r),
+        points:trajectory.length?trajectory.slice(0,days).map(p=>({date:p.date,value:displayVolume(p.closing_ml)})):
+          [{date:asOf,value:displayVolume(r.stock_ml)}]};
+    });
+    output.replaceChildren(text('p',active.length+' selected physical pools · '+known.length+' counted'),
+      text('p','Projected daily closing stock without scheduled arrivals. Counted-only points are current inventory, not projections. Unknown stock is not zero.'),
+      ...(series.length?[forecastGraph(series,volumeSymbol(),days,{interactive:true,label:'Selected beer supply projection',calendar:true})]:[text('p','No counted supply available for the selected pools.')]));
+  };
+  const cards=beerCommandCards(pools,null,{selected,onChange:draw});
+  horizon.addEventListener('change',draw);draw();
+  return el('section',{className:'command-section'},el('section',{className:'command-panel dashboard-supply'},text('h3','Beer supply projection'),horizon,output),cards);
+}
+
+function beerCommandCards(rows, onRecord = null, selection = null) {
   const counted=f=>Number.isFinite(f.stock_ml);
   const ordered=[...rows].sort((a,b)=>Number(counted(b))-Number(counted(a))||Number(b.status==='brew_now')-Number(a.status==='brew_now')||(a.stockout_date??'9999').localeCompare(b.stockout_date??'9999'));
   const chart=el('section',{className:'command-panel command-selected',hidden:true});
@@ -287,29 +311,35 @@ function beerCommandCards(rows, onRecord = null) {
     const quantity=known?(Number.isFinite(divisor)&&divisor>0?(f.stock_ml/divisor).toFixed(draft?1:0)+(draft?' sixtels':' cans equivalent'):formatVolume(f.stock_ml)):'Not counted';
     const state=!known?'unknown':f.stock_ml<0||f.status==='brew_now'?'critical':f.provisional||!Number.isFinite(f.days_remaining)?'unknown':'modeled';
     const days=Number.isFinite(f.days_remaining)?Number(f.days_remaining.toFixed(1))+' days':'Days unavailable';
-    const button=el('button',{type:'button',className:known?'command-beer compact-beer '+state:'uncounted-pool',ariaPressed:'false',ariaLabel:'Select '+f.name+' '+label},
+    const button=el('button',{type:'button',className:known?'command-beer compact-beer '+state:'uncounted-pool',ariaPressed:String(selection?.selected.has(f)??false),ariaLabel:'Select '+f.name+' '+label},
       ...(known?[el('span',{className:'command-beer-copy'},text('strong',f.name),text('small',label),text('b',quantity),
         text('small',days),text('small',state==='critical'?'Action required':f.provisional?'Provisional':!Number.isFinite(f.days_remaining)?'Forecast unavailable':'Modeled forecast'),
         ...(f.supply_type==='purchased'?[text('small','Purchased beer')]:[]))]:
         [el('span',{},text('strong',f.name),text('small',label)),text('small','Not counted · Days unavailable')]));
-    button.addEventListener('click',()=>select(f,index));
+    button.addEventListener('click',()=>{
+      if(selection){
+        if(selection.selected.has(f))selection.selected.delete(f);else selection.selected.add(f);
+        button.setAttribute('aria-pressed',String(selection.selected.has(f)));
+        selection.onChange();
+      }else select(f,index);
+    });
     buttons.push(button);
     (known?cards:pending).append(button);
   });
   const countedTotal=cards.childElementCount, unknownTotal=pending.childElementCount;
   const missing=el('details',{className:'editor uncounted-section'},text('summary',unknownTotal+' uncounted stock '+(unknownTotal===1?'pool':'pools')),
     text('p','No physical count recorded. Expand and select a pool to inspect details'+(onRecord?' or record a count.':'. Use Inventory to record counts.') ),pending);
-  if(countedTotal)select(ordered[0],0);
+  if(countedTotal&&!selection)select(ordered[0],0);
   return el('section',{className:'command-section'},text('h3','Beer inventory & depletion'),
-    text('p',countedTotal+' counted stock '+(countedTotal===1?'pool':'pools')+' · '+unknownTotal+' uncounted. Select a pool to inspect its forecast.'),
+    text('p',countedTotal+' counted stock '+(countedTotal===1?'pool':'pools')+' · '+unknownTotal+' uncounted. '+(selection?'Select or deselect pools to update the supply chart.':'Select a pool to inspect its forecast.')),
     ...(countedTotal?[cards]:[text('p',ordered.length?'No counted stock pools. Expand the uncounted list to select a pool.':'No beer stock pools available.')]),
-    ...(unknownTotal?[missing]:[]),chart);
+    ...(unknownTotal?[missing]:[]),...(selection?[]:[chart]));
 }
 
-function forecastGraph(series, unit, horizon, {monthly=false, label=null}={}) {
+function forecastGraph(series, unit, horizon, {monthly=false, label=null, interactive=monthly, calendar=false}={}) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
   svg.setAttribute('viewBox','0 0 680 240');
-  svg.setAttribute('role',monthly?'group':'img');
+  svg.setAttribute('role',interactive?'group':'img');
   svg.setAttribute('aria-label',label??(monthly?'Monthly observed sales in '+unit:'Projected physical stock, demand and reorder levels'));
   svg.style.width='100%';
   const node=(tag,attrs={},label='')=>{
@@ -348,7 +378,7 @@ function forecastGraph(series, unit, horizon, {monthly=false, label=null}={}) {
   const colors=['#2563eb','#d97706','#059669','#9333ea','#dc2626','#0891b2'];
   const legend=el('div',{className:'fields'});
   series.forEach((s,i)=>{
-    const color=colors[i%colors.length];
+    const color=colors[(s.colorIndex??i)%colors.length];
     const key=text('span',(i+1)+'. '+s.label+(s.dashed?' (dashed)':''));
     key.style.borderLeft='4px solid '+color;key.style.paddingLeft='0.5rem';legend.append(key);
     let segment=[];
@@ -364,8 +394,8 @@ function forecastGraph(series, unit, horizon, {monthly=false, label=null}={}) {
       segment.push(x(day)+','+y(p.value));
       const dot=node('circle',{cx:x(day),cy:y(p.value),r:3,fill:color});
       const label=s.label+' · '+(monthly?monthLabel(p.date,true):p.date)+' · '+p.value.toFixed(2)+' '+unit;
-      if(!monthly)dot.append(node('title',{},label));
-      if(monthly){
+      if(!interactive)dot.append(node('title',{},label));
+      if(interactive){
         const hit=node('circle',{cx:x(day),cy:y(p.value),r:9,fill:'transparent',stroke:'transparent',tabindex:0,role:'button','aria-label':label,class:'chart-point'});
         const target={dot:hit,label};targets.push(target);
         hit.addEventListener('pointerenter',()=>reveal(target));
@@ -391,9 +421,9 @@ function forecastGraph(series, unit, horizon, {monthly=false, label=null}={}) {
       const d=new Date(Date.UTC(Number(firstDate.slice(0,4)),Number(firstDate.slice(5,7))-1+i,1)).toISOString().slice(0,10);
       svg.append(node('text',{class:'chart-month-tick',x:x(i),y:218+(index%2)*14,fill:'currentColor','text-anchor':i===0?'start':i===span?'end':'middle','font-size':10},monthLabel(d)));
     });
-    svg.append(...targets.map(t=>t.dot));
-  }else svg.append(node('text',{x:58,y:222,fill:'currentColor','font-size':11},'Day 1'),
-    node('text',{x:660,y:222,fill:'currentColor','text-anchor':'end','font-size':11},'Day '+horizon));
+  }else svg.append(node('text',{x:58,y:222,fill:'currentColor','font-size':11},calendar?firstDate:'Day 1'),
+    node('text',{x:660,y:222,fill:'currentColor','text-anchor':'end','font-size':11},calendar?new Date(Date.parse(firstDate)+(horizon-1)*86400000).toISOString().slice(0,10):'Day '+horizon));
+  if(interactive)svg.append(...targets.map(t=>t.dot));
   return el('div',{},plot,legend,el('details',{},text('summary','Chart data table'),
     ...series.map(s=>el('section',{},text('h5',s.label),table(['Date',unit],s.points.map(p=>[p.date,Number.isFinite(p.value)?p.value.toFixed(2):'Unavailable']))))));
 }

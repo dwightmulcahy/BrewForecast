@@ -32,7 +32,8 @@ test('overview distinguishes recorded volumes from missing data', async ({page})
   await page.getByText('1 uncounted stock pool',{exact:true}).click();
   await page.getByRole('button',{name:'Select Test beer Draft'}).click();
   await expect(page.getByRole('button',{name:'Select Test beer Draft'})).toBeVisible();
-  await expect(page.getByRole('heading',{name:'Test beer · Depletion forecast'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Beer supply projection'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Select Test beer Draft'})).toHaveAttribute('aria-pressed','false');
   await page.getByText('Supply details',{exact:true}).click();
   await expect(page.getByRole('cell',{name:'Test beer'})).toBeVisible();
   await expect(page.getByRole('cell',{name:'Provisional'})).toBeVisible();
