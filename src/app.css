@@ -194,3 +194,15 @@ dialog.about .about-brand h2 { margin:0; font-size:24px; }
   .theme-picker select { min-width:0; max-width:100%; }
   .about-kv { grid-template-columns:minmax(0,1fr) minmax(0,1.5fr); }
 }
+
+.dashboard-kpis { align-items:start; }
+.dashboard-kpis .command-kpi { padding:12px; }
+.dashboard-kpis .command-kpi strong { font-size:1.4rem; }
+.previous-month-sales { border-top:1px solid var(--line); margin-top:8px; padding-top:8px; display:flex; flex-direction:column; gap:2px; }
+.previous-month-sales small { color:var(--muted); font-size:.75rem; }
+.previous-month-sales span { font-size:.95rem; font-weight:600; }
+.supply-urgent-kpi { border-inline-start:4px solid var(--line); }
+.supply-urgent-kpi.has-urgent { border-color:var(--warning); }
+.supply-urgent-kpi.has-urgent h3,.supply-urgent-kpi.has-urgent strong { color:var(--warning); }
+.dashboard-kpis .supply-urgent-kpi strong { font-size:2rem; }
+.supply-urgent-kpi .command-action { font-size:.8rem; min-height:36px; }
