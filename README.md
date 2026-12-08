@@ -7,6 +7,41 @@ Self-hosted brewery inventory, demand forecasting and production scheduling with
 
 **Status:** development; live account validation and release readiness checks are required before production use.
 
+## Operator workspace guide
+
+The Dashboard is the default landing page. Use the grouped header to move between the following workspaces.
+
+| Workspace | What to do |
+| --- | --- |
+| Dashboard | Review stock and demand priorities, upcoming production and POS synchronization status. |
+| Beers & Inventory | Record physical counts, inspect stock pools, review inventory events and demand forecasts. |
+| Production | Review equipment reservations, batch stages and planned dates; schedule batches and record actual packaged yield. |
+| Analytics | Review historical sales, seasonality, comparable completed months, measured channel volumes, aggregate forecast accuracy and POS verification. |
+| Settings | Open Settings home for beer configuration, POS product mappings, synchronization, historical import and operational logs. |
+
+Use the Volumes selector to display liters, US beer barrels or standard sixtel equivalents. This is a browser display preference, not a change to stored quantities, configurable keg capacities or accounting. Color theme supports light, dark and system preferences. Dates and timestamps use the brewery's configured conventions; historical month boundaries use America/Costa_Rica.
+
+### Daily operating sequence
+
+1. Review the Dashboard and verify receipt freshness. If necessary, queue Sync Now and inspect the worker result.
+2. Configure each beer's house-brewed or purchased supply type and enabled serving formats. Mark non-beer POS variants as excluded rather than mapping them to beer.
+3. Record physical opening counts before relying on depletion projections. On-demand cans drawn from keg stock share the physical draft pool; separately packaged cans have their own pool. Do not count shared stock twice. Purchased products do not require a brewing event.
+4. Inspect forecast warnings, demand channels, brew/order deadlines and conditional scheduled arrivals. Exclude external keg distribution from projected demand if the brewery does not distribute kegs; historical deductions remain unchanged.
+5. Use the production calendar and batch cards to review planned vessel reservations. A reported stage is not proof of actual occupancy. Advance stages as work occurs and enter actual draft and can yield only when packaging completes.
+6. Review recent inventory events and correct errors with the audit-preserving edit, delete or restore actions. Expand detailed stock balances, batch schedules and equipment reservations when precise records are needed.
+
+### Historical analytics and verification
+
+Use the Analytics workspace tabs to inspect complete-month comparisons, seasonal patterns, channel sales and historical forecast accuracy. Chart points support keyboard and pointer inspection. Missing or incomplete measurements are not zero; aggregate historical backtests are not per-beer daily accuracy measurements. Refunds can create signed negative channel contributions.
+
+Import completed monthly historical records using the historical import preview in Settings. Eligible completed months can be reconciled automatically against observed POS data; automatic reconciliation is distinct from independent manual verification. Use POS Verification to review the month, resolve unmapped products, compare an independent Back Office report and approve only when evidence supports it. A subsequent change to source receipts or mappings can invalidate verification.
+
+### Automated acceptance and limitations
+
+CI exercises six primary workspaces at 320, 390, 768, 1024 and 1440 pixel widths in light and dark mode (60 combinations), keyboard navigation, chart interactions, production reservations, and the isolated API/database workflow from opening stock through POS sales and idempotent packaging. Document-level overflow is checked; detailed tables retain local scrolling. These Chromium checks do not establish full WCAG conformance or compatibility with every browser/device.
+
+The web and offline editions both build in CI. Live operational functions require the server; the offline edition is not an offline inventory ledger. Live Loyverse and SMTP acceptance, NAS storage permissions, backup/restore drills and actual physical stock reconciliation still require the operator checks below.
+
 ## Development
 
 ```bash
