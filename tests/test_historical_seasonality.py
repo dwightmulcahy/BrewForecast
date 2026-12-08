@@ -37,7 +37,7 @@ def test_normalize_growth_month_length_and_channels():
         assert mean(profile["factors"]) == pytest.approx(1)
 
 
-def test_exclude_partial_years_and_future():
+def test_requires_two_complete_anchor_years():
     rows = sample()
     rows = [r for r in rows if r["month"] != "2023-04-01"]
     profile = seasonal_factors(rows,date(2024,12,31),"taproom")
@@ -79,3 +79,44 @@ def test_authenticated_api_and_cutoff(tmp_path):
         assert result["as_of"] == "2025-01-01"
         assert result["profiles"]["taproom"]["factors"] == pytest.approx([1.5]*6+[.5]*6)
         assert client.get(endpoint,auth=auth).status_code == 200
+
+
+def test_partial_year_matched_month_normalization_and_cutoff():
+    rows = sample((2022, 2023, 2024, 2025, 2026))
+    cutoff = date(2025, 12, 8)
+    result = seasonal_factors(rows, cutoff, "taproom")
+    assert result["anchor_years"] == [2022, 2023, 2024]
+    assert result["years"] == [2022, 2023, 2024, 2025]
+    assert result["month_years"] == [[2022, 2023, 2024, 2025]] * 11 + [[2022, 2023, 2024]]
+    assert result["factors"] == pytest.approx([1.5]*6+[.5]*6)
+    assert seasonal_factors([r for r in rows if r["month"] < "2025-12-01"], cutoff, "taproom") == result
+    assert seasonal_factors(rows, date(2026, 1, 1), "taproom")["anchor_years"] == [2022, 2023, 2024, 2025]
+
+
+def test_partial_year_changes_shape_without_fabricating_missing_months():
+    rows = sample((2023, 2024, 2025, 2026))
+    for row in rows:
+        if row["month"] in ("2025-02-01", "2026-02-01"):
+            row["taproom_pints"] *= 2
+    rows = [r for r in rows if r["month"] != "2026-04-01"]
+    profile = seasonal_factors(rows, date(2026, 12, 8), "taproom")
+    assert profile["month_years"][3] == [2023, 2024, 2025]
+    assert profile["month_years"][11] == [2023, 2024, 2025]
+    assert profile["month_years"][1] == [2023, 2024, 2025, 2026]
+    assert profile["factors"][1] > profile["factors"][0]
+    assert mean(profile["factors"]) == pytest.approx(1)
+    assert seasonal_factors(rows, date(2026, 3, 1), "taproom")["years"] == [2023, 2024, 2025]
+
+
+def test_partial_year_zero_sales_and_zero_reference():
+    rows = sample((2023, 2024, 2025, 2026))
+    for row in rows:
+        if row["month"].startswith("2026-") or int(row["month"][5:7]) <= 3:
+            row["taproom_pints"] = 0
+    result = seasonal_factors(rows, date(2026, 12, 8), "taproom")
+    assert result["years"] == [2023, 2024, 2025]
+    for row in rows:
+        if row["month"] == "2026-01-01":
+            row["taproom_pints"] = 1000
+    result = seasonal_factors(rows, date(2026, 4, 1), "taproom")
+    assert result["years"] == [2023, 2024, 2025]

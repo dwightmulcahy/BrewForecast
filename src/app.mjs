@@ -1381,16 +1381,18 @@ async function historicalDashboard() {
   lazy.seasonality=async()=>{
   const seasonal=await api('history/monthly/seasonality');
   const nodes=[];
-  nodes.push(text('h3','Historical seasonal factors'),text('p','1.00 = normal demand. Profiles use complete years only; factors are not standalone beer forecasts.'));
+  nodes.push(text('h3','Historical seasonal factors'),text('p','1.00 = normal demand. Complete historical years anchor the model; eligible completed months from incomplete years contribute after at least three observed months. Factors are not standalone beer forecasts.'));
   for (const [key,label] of channels) {
     const profile=seasonal.profiles[key];
     nodes.push(text('h4',label),text('p',profile.factors?'Years: '+profile.years.join(', '):'Unavailable: '+profile.status.replaceAll('_',' ')));
     if (profile.factors) {
       const max=Math.max(1,...profile.factors);
       nodes.push(el('div',{className:'analytics-factor-chart'},...profile.factors.map((factor,i)=>{
-        const bar=el('span',{className:'analytics-factor-bar',title:months[i]+': '+factor.toFixed(2)+'×'});
+        const years=profile.month_years?.[i]??profile.years;
+        const detail=months[i]+': '+factor.toFixed(2)+'× · Years: '+years.join(', ');
+        const bar=el('span',{className:'analytics-factor-bar',title:detail});
         bar.style.height=100*factor/max+'%';
-        return el('div',{},text('small',factor.toFixed(2)+'×'),el('div',{className:'analytics-factor-track'},bar),text('small',months[i]));
+        return el('div',{title:detail,tabIndex:0,ariaLabel:detail},text('small',factor.toFixed(2)+'×'),el('div',{className:'analytics-factor-track'},bar),text('small',months[i]),text('small',years.length+' yrs'));
       })));
     }
   }

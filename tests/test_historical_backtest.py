@@ -64,3 +64,19 @@ def test_aligned_series():
     for model in ("recent_daily_rate", "historical_seasonal"):
         assert metrics(actual, [p[model + "_ml"] for p in points]) == result["models"][model]
     assert evaluate_channel([], date(2025,1,1), "taproom")["series"] == []
+
+
+def test_partial_year_backtest_has_no_target_or_future_leakage():
+    rows = sample()
+    cutoff = date(2025, 1, 1)
+    baseline = evaluate_channel(rows, cutoff, "taproom")
+    for point in baseline["series"]:
+        target = point["month"]
+        target_row = next(r for r in rows if r["month"] == target)
+        changed = [{**r, "taproom_pints": r["taproom_pints"] * 50}
+                   if r["month"] >= target else r for r in rows]
+        changed_result = evaluate_channel(changed, cutoff, "taproom")
+        comparison = next(p for p in changed_result["series"] if p["month"] == target)
+        assert comparison["actual_ml"] == target_row["taproom_pints"] * 473 * 50
+        assert comparison["historical_seasonal_ml"] == point["historical_seasonal_ml"]
+        assert comparison["recent_daily_rate_ml"] == point["recent_daily_rate_ml"]

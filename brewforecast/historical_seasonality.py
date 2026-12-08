@@ -14,17 +14,18 @@ CHANNELS = {
 
 
 def seasonal_factors(rows, as_of, channel):
-    """Fit only completed years with all twelve months and positive annual sales.
+    """Fit completed months using two complete positive years as anchors.
 
-    Daily rates remove month-length effects. Normalize each year's rates
-    before combining via median to avoid confusing growth with seasonality.
-    At least two complete years are required. Missing months are not zeros.
+    Normalize daily rates within complete years, then estimate the annual
+    baseline of each incomplete year from its matching anchor months.
+    Missing months never contribute zero; the cutoff excludes the target
+    month and all future months, including during rolling backtests.
     """
     quantity, volume = CHANNELS[channel]
     years = defaultdict(dict)
     for row in rows:
         day = date.fromisoformat(row["month"])
-        if day >= as_of.replace(day=1) or day.year >= as_of.year:
+        if day >= as_of.replace(day=1):
             continue
         years[day.year][day.month] = row[quantity] * row[volume] / monthrange(day.year, day.month)[1]
     profiles = {}
@@ -33,17 +34,33 @@ def seasonal_factors(rows, as_of, channel):
             continue
         baseline = mean(months.values())
         if baseline > 0:
-            profiles[year] = [months[m] / baseline for m in range(1, 13)]
-    result = {"channel": channel, "years": list(profiles), "factors": None,
-              "method": "median_year_normalized_daily_rate", "status": "insufficient_history"}
-    if len(profiles) < 2:
+            profiles[year] = {m: months[m] / baseline for m in range(1, 13)}
+    anchors = sorted(profiles)
+    result = {"channel": channel, "years": anchors, "anchor_years": anchors,
+              "month_years": [anchors.copy() for _ in range(12)], "factors": None,
+              "method": "median_matched_month_normalized_daily_rate",
+              "status": "insufficient_history"}
+    if len(anchors) < 2:
         return result
-    factors = [median(p[i] for p in profiles.values()) for i in range(12)]
-    scale = mean(factors)
-    if scale <= 0:
+    reference = {m: median(p[m] for p in profiles.values()) for m in range(1, 13)}
+    if mean(reference.values()) <= 0:
         result["status"] = "insufficient_recurring_demand"
         return result
-    result.update(status="available", factors=[factor / scale for factor in factors])
+    for year, months in sorted(years.items()):
+        if year in profiles or len(months) == 12 or len(months) < 3:
+            continue
+        # A minimum of three observed months limits single-month normalization.
+        # Match the same calendar months; never divide by absent or zero sales.
+        expected = sum(reference[m] for m in months)
+        observed = sum(months.values())
+        if expected > 0 and observed > 0:
+            baseline = observed / expected
+            profiles[year] = {m: rate / baseline for m, rate in months.items()}
+    month_years = [sorted(y for y, p in profiles.items() if m in p) for m in range(1, 13)]
+    factors = [median(profiles[y][m] for y in month_years[m-1]) for m in range(1, 13)]
+    scale = mean(factors)
+    result.update(status="available", years=sorted(profiles), month_years=month_years,
+                  factors=[factor / scale for factor in factors])
     return result
 
 
