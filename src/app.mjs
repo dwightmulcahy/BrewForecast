@@ -383,10 +383,14 @@ function forecastGraph(series, unit, horizon, {monthly=false, label=null}={}) {
     flush();
   });
   if(monthly){
-    for(let i=0;i<=span;i++){
+    // Stagger adjacent labels, keeping full dates on every interactive point.
+    const stride=Math.max(1,Math.ceil(span/20));
+    const ticks=Array.from({length:Math.floor(span/stride)+1},(_,i)=>i*stride);
+    if(ticks.at(-1)!==span)ticks.push(span);
+    ticks.forEach((i,index)=>{
       const d=new Date(Date.UTC(Number(firstDate.slice(0,4)),Number(firstDate.slice(5,7))-1+i,1)).toISOString().slice(0,10);
-      svg.append(node('text',{x:x(i),y:222,fill:'currentColor','text-anchor':i===0?'start':i===span?'end':'middle','font-size':10},monthLabel(d)));
-    }
+      svg.append(node('text',{class:'chart-month-tick',x:x(i),y:218+(index%2)*14,fill:'currentColor','text-anchor':i===0?'start':i===span?'end':'middle','font-size':10},monthLabel(d)));
+    });
     svg.append(...targets.map(t=>t.dot));
   }else svg.append(node('text',{x:58,y:222,fill:'currentColor','font-size':11},'Day 1'),
     node('text',{x:660,y:222,fill:'currentColor','text-anchor':'end','font-size':11},'Day '+horizon));
