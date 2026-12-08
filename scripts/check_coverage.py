@@ -3,7 +3,7 @@ import json
 import sys
 from pathlib import Path
 
-MINIMUM = 91
+MINIMUM = 100
 
 
 def check(report):
@@ -19,9 +19,9 @@ def check(report):
         if not isinstance(count, int) or not isinstance(population, int) or not 0 <= count <= population or population == 0:
             raise ValueError(f"Invalid {label} coverage totals")
         percent = 100 * count / population
-        results[label] = percent
+        results[label] = count == population
         print(f"{label}: {count}/{population} ({percent:.2f}%), required {MINIMUM}%")
-    return all(value >= MINIMUM for value in results.values())
+    return all(results.values())
 
 
 def main(argv=None):
