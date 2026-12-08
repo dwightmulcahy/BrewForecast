@@ -145,7 +145,7 @@ An optional data-driven calendar-month model competes against rolling averages a
 
 ### Frontend coverage
 
-Chromium exercises operational workflows and records executed JavaScript source ranges. CI requires at least 91% non-whitespace executed-source character coverage for each shipped browser JavaScript module; missing modules count as zero and source mismatches fail. This metric is not equivalent to instrumented JavaScript line or branch coverage. Backend line and branch coverage are independently enforced at 100%. Run `npm run build:web`, `npm run test:smoke` against a running development container, and `node scripts/check_frontend_coverage.mjs` to reproduce the report.
+Chromium exercises operational workflows and records executed JavaScript source ranges. CI requires at least 91% non-whitespace executed-source character coverage for each shipped browser JavaScript module; missing modules count as zero and source mismatches fail. This metric is not equivalent to instrumented JavaScript line or branch coverage. CI logs and the retained `frontend-coverage/uncovered-source.txt` artifact list uncovered fragments with one-based line and UTF-16 column locations (exclusive end column). Backend line and branch coverage are independently enforced at 100%. Run `npm run build:web`, `npm run test:smoke` against a running development container, and `node scripts/check_frontend_coverage.mjs` to reproduce the report.
 
 ### Historical sales diagnostics
 
