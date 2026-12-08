@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-BrewForecast — Self-hosted brewery inventory and production forecasting. Preserve build metadata, read-only POS access, integer milliliter stock accounting, and the 90% backend coverage target.
+BrewForecast — Self-hosted brewery inventory and production forecasting. Preserve build metadata, read-only POS access, integer milliliter stock accounting, and the 100% independent backend line and branch coverage gates.
 
 ## Git workflow (applies to every change)
 

@@ -78,7 +78,7 @@ Use integer milliliters as the inventory unit, configurable keg capacity (defaul
 
 ## Security and release
 
-Never commit POS credentials or real receipt data. The application will perform read-only requests to Loyverse. Preserve the template's pinned actions, container scan, build metadata and release workflow. Require green CI before squash-merging PRs and enforce at least 91% line coverage and 91% branch coverage independently across production backend code.
+Never commit POS credentials or real receipt data. The application will perform read-only requests to Loyverse. Preserve the template's pinned actions, container scan, build metadata and release workflow. Require green CI before squash-merging PRs and enforce at least 100% line coverage and 100% branch coverage independently across production backend code.
 
 The template defaults to GHCR; configure Docker Hub variables and credentials separately before a Docker Hub release. No release has been published yet.
 
@@ -129,11 +129,11 @@ Set BREWFORECAST_LOG_LEVEL to DEBUG, INFO (default), WARNING, ERROR or CRITICAL.
 Run the full suite and measure both lines and branches:
 
 ```sh
-python -m pytest -q --cov=brewforecast --cov-branch --cov-report=term-missing --cov-report=json:coverage.json --cov-fail-under=91
+python -m pytest -q --cov=brewforecast --cov-branch --cov-report=term-missing --cov-report=json:coverage.json --cov-fail-under=100
 python scripts/check_coverage.py coverage.json
 ```
 
-CI independently requires at least 91% line coverage and 91% branch coverage; a high line score cannot compensate for inadequate branch coverage. The JSON report is retained as a CI artifact. Frontend coverage is a separate measurement and is not represented by these backend numbers.
+CI independently requires at least 100% line coverage and 100% branch coverage; a high line score cannot compensate for inadequate branch coverage. The JSON report is retained as a CI artifact. Frontend coverage is a separate measurement and is not represented by these backend numbers.
 
 ### Automatic backups
 
@@ -145,7 +145,7 @@ An optional data-driven calendar-month model competes against rolling averages a
 
 ### Frontend coverage
 
-Chromium exercises operational workflows and records executed JavaScript source ranges. CI requires at least 91% non-whitespace executed-source character coverage for each shipped browser JavaScript module; missing modules count as zero and source mismatches fail. This metric is not equivalent to instrumented JavaScript line or branch coverage. The backend's separate line and branch thresholds remain unchanged. Run `npm run build:web`, `npm run test:smoke` against a running development container, and `node scripts/check_frontend_coverage.mjs` to reproduce the report.
+Chromium exercises operational workflows and records executed JavaScript source ranges. CI requires at least 91% non-whitespace executed-source character coverage for each shipped browser JavaScript module; missing modules count as zero and source mismatches fail. This metric is not equivalent to instrumented JavaScript line or branch coverage. Backend line and branch coverage are independently enforced at 100%. Run `npm run build:web`, `npm run test:smoke` against a running development container, and `node scripts/check_frontend_coverage.mjs` to reproduce the report.
 
 ### Historical sales diagnostics
 

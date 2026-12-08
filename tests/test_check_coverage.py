@@ -5,7 +5,7 @@ import pytest
 from scripts.check_coverage import check, main
 
 
-def report(lines=99, branches=92):
+def report(lines=100, branches=100):
     return {"meta":{"branch_coverage":True},"totals":{
         "covered_lines":lines,"num_statements":100,
         "covered_branches":branches,"num_branches":100,
@@ -14,9 +14,16 @@ def report(lines=99, branches=92):
 
 def test_independent_thresholds():
     assert check(report())
-    assert check(report(91,91))
-    assert not check(report(90,99))
-    assert not check(report(99,90))
+    assert not check(report(99,100))
+    assert not check(report(100,99))
+    assert not check(report(99,99))
+
+
+def test_rounded_display_cannot_hide_missing_coverage():
+    for covered, total in [("covered_lines", "num_statements"), ("covered_branches", "num_branches")]:
+        data = report()
+        data["totals"].update({covered:999999, total:1000000})
+        assert not check(data)
 
 
 def test_invalid_totals():
