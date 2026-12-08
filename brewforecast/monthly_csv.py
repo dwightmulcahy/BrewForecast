@@ -57,10 +57,8 @@ def parse_monthly_csv(request):
         raise ValueError("Missing CSV header")
     delimiter = "\t" if "\t" in raw.splitlines()[0] else ","
     reader = csv.reader(StringIO(raw), delimiter=delimiter, strict=True)
-    try:
-        headings = [header(v) for v in next(reader)]
-    except StopIteration:
-        raise ValueError("Missing CSV header") from None
+    # Nonblank input guarantees a first CSV record or a parser error.
+    headings = [header(v) for v in next(reader)]
     aliases = [
         ("year",), ("month",), ("taproompints",),
         ("distrokegs", "distributionkegs", "distrokegsnumber"),

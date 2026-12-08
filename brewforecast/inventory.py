@@ -167,6 +167,8 @@ def apply_event_change(db, old, action, event=None):
     elif action == "restore":
         db.execute("UPDATE stock_events SET deleted_at=NULL,revision=revision+1 WHERE id=?",
                    (old["id"],))
+    else:
+        raise ValueError("Unsupported inventory event action")
     return dict(db.execute("SELECT * FROM stock_events WHERE id=?", (old["id"],)).fetchone())
 
 
