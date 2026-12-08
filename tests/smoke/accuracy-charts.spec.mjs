@@ -10,7 +10,7 @@ test('accuracy charts show aligned actuals predictions and errors',async ({page}
     const path=new URL(route.request().url()).pathname;
     if(path.endsWith('/unified')) return route.fulfill({json:{rows:[{month:'2025-01-01',source:'csv',status:'complete',taproom_ml:10000,distribution_keg_ml:0,distribution_can_ml:0,total_ml:10000}]}});
     if(path.endsWith('/seasonality')) return route.fulfill({json:{profiles:{taproom:profile,distribution_keg:profile,distribution_can:profile}}});
-    if(path.endsWith('/backtest')) return route.fulfill({json:{profiles:{taproom:{models,preferred_model:'historical_seasonal',series:[{month:'2025-01-01',actual_ml:10000,recent_daily_rate_ml:9000,historical_seasonal_ml:10500}]},distribution_keg:unavailable,distribution_can:{models,preferred_model:'historical_seasonal',series:[]}}}});
+    if(path.endsWith('/backtest')) return route.fulfill({json:{profiles:{taproom:{models,preferred_model:'historical_seasonal',series:Array.from({length:19},(_,i)=>({month:new Date(Date.UTC(2025,i,1)).toISOString().slice(0,10),actual_ml:10000,recent_daily_rate_ml:9000,historical_seasonal_ml:10500}))},distribution_keg:unavailable,distribution_can:{models,preferred_model:'historical_seasonal',series:[]}}}});
     return route.fulfill({json:{as_of:'2026-12-06',forecasts:[],unmapped_variants:[]}});
   });
   await page.goto('/');
@@ -18,6 +18,11 @@ test('accuracy charts show aligned actuals predictions and errors',async ({page}
   await page.getByRole('tab',{name:'Forecast Accuracy'}).click();
   const chart=page.getByRole('group',{name:'Actual versus predicted monthly sales trend'});
   await expect(chart).toBeVisible();
+  const ticks=chart.locator('.chart-month-tick');
+  await expect(ticks).toHaveCount(19);
+  await expect(ticks.nth(0)).toHaveAttribute('y','218');
+  await expect(ticks.nth(1)).toHaveAttribute('y','232');
+  await expect(ticks.last()).toHaveText('Jul 26');
   const point=chart.getByRole('button',{name:'Actual · January 2025 · 10.00 L'});
   await point.focus();
   await expect(page.getByRole('tooltip').filter({hasText:'Actual · January 2025 · 10.00 L'})).toBeVisible();
@@ -25,8 +30,8 @@ test('accuracy charts show aligned actuals predictions and errors',async ({page}
   const errorChart=page.getByRole('group',{name:'Monthly absolute forecast error trend'});
   await expect(errorChart.getByRole('button',{name:'Historical seasonal error · January 2025 · 0.50 L'})).toBeVisible();
   await page.getByText('Actual versus predicted monthly sales',{exact:true}).click();
-  await expect(page.getByText('Actual: 10.00 L',{exact:true})).toBeVisible();
-  await expect(page.getByText('Absolute error: 0.50 L',{exact:true})).toBeVisible();
+  await expect(page.getByText('Actual: 10.00 L',{exact:true}).first()).toBeVisible();
+  await expect(page.getByText('Absolute error: 0.50 L',{exact:true}).first()).toBeVisible();
   await expect(page.getByRole('meter',{name:'2025-01-01 Recent daily rate error'})).toHaveAttribute('value','1000');
   await expect(page.getByText('Aligned prediction series unavailable.')).toBeVisible();
   const coverage=await page.coverage.stopJSCoverage();
