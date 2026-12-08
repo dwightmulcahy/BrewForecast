@@ -64,7 +64,8 @@ class LoyverseClient:
         self.http.close()
 
     def _get(self, resource, params):
-        for attempt in range(4):
+        attempt = 0
+        while True:
             delay = 2 ** attempt
             try:
                 response = self.http.get(resource, params=params)
@@ -92,6 +93,7 @@ class LoyverseClient:
             event("sync_retry", logging.WARNING, resource=resource, attempt=attempt+1,
                   retry_seconds=delay, **retry_fields)
             self.sleep(delay)
+            attempt += 1
 
     def pages(self, resource, **filters):
         if resource not in {"receipts", "items", "stores", "categories"}:
