@@ -25,7 +25,9 @@ test('branded header exposes grouped navigation and About on desktop and mobile'
     await group.locator('summary').press('Escape');
     await expect(group).not.toHaveAttribute('open','');
   }
-  await nav.getByRole('button',{name:'Production',exact:true}).click();
+  await nav.getByRole('button',{name:'Production',exact:true}).focus();
+  await nav.getByRole('button',{name:'Production',exact:true}).press('Enter');
+  await expect(page.getByRole('heading',{name:'Production scheduling',exact:true})).toBeFocused();
   await expect(nav.getByRole('button',{name:'Production',exact:true})).toHaveAttribute('aria-pressed','true');
   await nav.getByText('Beers & Inventory',{exact:true}).click();
   await nav.getByRole('button',{name:'Forecasts',exact:true}).click();
@@ -43,8 +45,9 @@ test('branded header exposes grouped navigation and About on desktop and mobile'
   await expect(nav).toBeVisible();
   await nav.getByText('Settings',{exact:true}).click();
   await expect(nav.getByRole('button',{name:'Beers',exact:true})).toBeVisible();
-  await nav.getByRole('button',{name:'Settings home',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'Brewery settings',exact:true})).toBeVisible();
+  await nav.getByRole('button',{name:'Settings home',exact:true}).focus();
+  await nav.getByRole('button',{name:'Settings home',exact:true}).press('Enter');
+  await expect(page.getByRole('heading',{name:'Brewery settings',exact:true})).toBeFocused();
   for(const label of ['Beer configuration','Product mappings','POS synchronization','Historical sales import','Operational logs'])
     await expect(page.getByRole('button',{name:'Open '+label,exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Open Beer configuration',exact:true}).click();
