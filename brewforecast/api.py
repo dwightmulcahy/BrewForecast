@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from brewforecast.auth import authorized
+from brewforecast import wholesale
 from brewforecast.catalog import catalog_router
 from brewforecast.db import initialize, ready, SCHEMA_VERSION, connection
 from brewforecast.import_diagnostics import receipt_history
@@ -64,9 +65,12 @@ def create_app(database=None, *, public=None, credentials=None):
     @app.middleware("http")
     async def security(request: Request, call_next):
         configured = request.app.state.credentials
-        if request.url.path != "/health" and configured and not authorized(
-            request.headers.get("Authorization", ""), *configured
-        ):
+        header = request.headers.get("Authorization", "")
+        if request.url.path == wholesale.PATH:
+            denied = not wholesale.permitted(header)
+        else:
+            denied = request.url.path != "/health" and configured and not authorized(header, *configured)
+        if denied:
             response = JSONResponse({"detail": "Authentication required"}, status_code=401,
                                     headers={"WWW-Authenticate": 'Basic realm="BrewForecast", charset="UTF-8"'})
         elif request.method not in {"GET", "HEAD", "OPTIONS"} and (
@@ -111,6 +115,10 @@ def create_app(database=None, *, public=None, credentials=None):
                 level = logging.INFO
             event("http_request", level, method=method, route=route, status=status,
                   duration_ms=round((time.monotonic()-started)*1000, 2), **failure)
+
+    @app.post(wholesale.PATH)
+    def wholesale_projection(snapshot: wholesale.Snapshot):
+        return wholesale.project(database, snapshot)
 
     @app.get("/health")
     def health():
