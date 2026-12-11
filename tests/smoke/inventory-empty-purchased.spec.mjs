@@ -1,0 +1,42 @@
+import {openView} from './navigation.mjs';
+import {test,expect} from '@playwright/test';
+import {mkdir,writeFile} from 'node:fs/promises';
+
+test('empty inventory guides POS mapping and preserves purchased stock ordering',async ({page})=>{
+  await page.coverage.startJSCoverage({resetOnNavigation:false});
+  let beers=[],stocks=[],forecasts=[];
+  const orphan={id:1,beer_id:99,stock_type:'draft',kind:'count',volume_ml:19558,occurred_at:'2026-12-10T12:00:00Z'};
+  await page.route('**/api/**',route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/inventory'))return route.fulfill({json:{stocks,unmapped_variants:['food'],unmapped_products:[{variant_id:'food',display_name:'Snack'}]}});
+    if(path.endsWith('/events'))return route.fulfill({json:[orphan]});
+    if(path.endsWith('/beers'))return route.fulfill({json:beers});
+    if(path.endsWith('/packaging'))return route.fulfill({json:[]});
+    if(path.endsWith('/forecasts'))return route.fulfill({json:{as_of:'2026-12-10',...(forecasts.length?{forecasts}:{}),unmapped_variants:[],invalid_receipt_count:0}});
+    if(path.endsWith('/pos/variants'))return route.fulfill({json:[]});
+    if(path.endsWith('/batches'))return route.fulfill({json:[]});
+    if(path.endsWith('/unified'))return route.fulfill({json:{rows:[]}});
+    return route.fulfill({json:{state:'unavailable',jobs:{}}});
+  });
+  await page.goto('/');
+  await openView(page,'Inventory');
+  await expect(page.getByText('Add beers before recording stock.',{exact:true})).toBeVisible();
+  await expect(page.getByText(/Unknown beer · draft · count/)).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Record inventory event',exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'Map Snack',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Loyverse product mappings'})).toBeVisible();
+  beers=[{id:1,name:'Purchased lager',active:true,supply_type:'purchased',keg_ml:19558,can_ml:355}];
+  stocks=[{beer_id:1,name:'Purchased lager',stock_type:'draft',volume_ml:19558,keg_ml:19558,manual_delta_ml:0,pos_consumed_ml:0}];
+  forecasts=[{beer_id:1,name:'Purchased lager',stock_type:'draft',stock_ml:19558,keg_ml:19558,supply_type:'purchased',brew_date:'2026-12-20',depletion_trajectory:[],conditional_trajectory:[]}];
+  await openView(page,'Inventory');
+  await expect(page.getByText('Order by: 2026-12-20 · Purchased beer',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Record stock count',exact:true}).click();
+  const editor=page.locator('form').filter({has:page.getByRole('heading',{name:'Record inventory event',exact:true})});
+  await expect(editor.getByLabel('Beer',{exact:true})).toHaveValue('1');
+  await editor.getByLabel('Stock type',{exact:true}).selectOption('can');
+  await editor.getByLabel('Local date/time',{exact:true}).fill('');
+  await expect(editor).toContainText('Enter a valid quantity and date for conversion.');
+  const coverage=await page.coverage.stopJSCoverage();
+  await mkdir('frontend-coverage',{recursive:true});
+  await writeFile('frontend-coverage/inventory-empty-purchased.json',JSON.stringify(coverage));
+});
