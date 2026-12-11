@@ -4,12 +4,12 @@
    Any element with [data-whats-new] opens it; window.WhatsNew.open() does too. */
 (function () {
   "use strict";
-  var me = document.currentScript || {};
-  var SRC = (me.dataset && me.dataset.src) || "changelog.json";
-  var KEY = (me.dataset && me.dataset.key) || "whatsNew.seenVersion";
+  var me = document.currentScript;
+  var SRC = (me?.dataset?.src) || "changelog.json";
+  var KEY = (me?.dataset?.key) || "whatsNew.seenVersion";
   // data-css="whats-new.css": load the styles from a file (for pages whose Content Security
   // Policy blocks inline styles); otherwise they are injected
-  var CSS_FILE = me.dataset && me.dataset.css;
+  var CSS_FILE = me?.dataset?.css;
   var data = null, dlg = null;
 
   function vkey(v) { return String(v || "").replace(/^v/, "").split("-")[0].split(".").map(function (n) { return parseInt(n, 10) || 0; }); }
@@ -48,16 +48,16 @@
       document.body.appendChild(dlg);
     }
     var repo = (data && data.repository) || "";
-    var all = ((data && data.releases) || []).filter(function (r) { return !since || older(since, r.version); });
+    var all = (data?.releases ?? []).filter(function (r) { return !since || older(since, r.version); });
     // releases with only internal changes are listed in one line at the end
     var rels = all.filter(function (r) { return (r.sections || []).length; });
     var quiet = all.filter(function (r) { return !(r.sections || []).length; });
     if (!since) { rels = rels.slice(0, 5); quiet = []; }
     var body = !data ? '<p class="wn-none">Release notes aren\'t included in this build.</p>' : rels.map(function (r) {
-      var secs = (r.sections || []).map(function (s) {
+      var secs = r.sections.map(function (s) {
         return '<h4 class="' + (s.type === "breaking" ? "wn-break" : "") + '">' + esc(s.title) + "</h4><ul>" +
           s.items.map(function (i) { return "<li>" + item(i.text, repo) + "</li>"; }).join("") + "</ul>";
-      }).join("") || '<p class="wn-none">No user-facing changes.</p>';
+      }).join("");
       return '<div class="wn-rel"><h3>v' + esc(r.version) + (r.date ? "<span>" + esc(r.date) + "</span>" : "") + "</h3>" + secs +
         (r.internal ? '<div class="wn-int">+ ' + r.internal + " internal change" + (r.internal === 1 ? "" : "s") + " (build, tests, docs)</div>" : "") + "</div>";
     }).join("") + (quiet.length ? '<p class="wn-int">Also ' + quiet.map(function (r) { return "v" + esc(r.version); }).join(", ") +
@@ -71,7 +71,7 @@
   }
   function start() {
     fetch(SRC, { cache: "no-cache" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (d) {
-      data = d && d.current ? d : null;
+      data = d && d.current ? { ...d, releases: d.releases || [] } : null;
       if (!data) return;
       // triggers marked hidden stay out of sight until there are notes to show
       Array.prototype.forEach.call(document.querySelectorAll("[data-whats-new][hidden]"), function (el) { el.hidden = false; });
@@ -79,7 +79,7 @@
       try { seen = localStorage.getItem(KEY); localStorage.setItem(KEY, data.current); } catch (e) { return; }
       // first visit: nothing to compare with; after an upgrade: what changed since then
       // ...but only when something users would notice changed
-      if (seen && older(seen, data.current) && (data.releases || []).some(function (r) {
+      if (seen && older(seen, data.current) && data.releases.some(function (r) {
         return older(seen, r.version) && (r.sections || []).length;
       })) show(seen);
     });
