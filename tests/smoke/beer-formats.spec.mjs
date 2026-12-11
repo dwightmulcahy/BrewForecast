@@ -1,7 +1,9 @@
 import {openView} from './navigation.mjs';
 import { test, expect } from '@playwright/test';
+import {mkdir,writeFile} from 'node:fs/promises';
 
 test('beer sales formats and purchased cans persist', async ({page}) => {
+  await page.coverage.startJSCoverage({resetOnNavigation:false});
   await page.goto('/');
   await openView(page,'Beers');
   const form = page.locator('form').filter({has:page.getByRole('heading',{name:'Add beer',exact:true})});
@@ -29,6 +31,9 @@ test('beer sales formats and purchased cans persist', async ({page}) => {
   await expect(form.getByLabel('Canning loss (%)',{exact:true})).toBeVisible();
   await form.getByLabel('Draft / kegs',{exact:true}).uncheck();
   await expect(form.getByLabel('Keg volume (mL)',{exact:true})).toBeVisible();
+  const coverage=await page.coverage.stopJSCoverage();
+  await mkdir('frontend-coverage',{recursive:true});
+  await writeFile('frontend-coverage/beer-sales-formats.json',JSON.stringify(coverage));
 });
 
 
