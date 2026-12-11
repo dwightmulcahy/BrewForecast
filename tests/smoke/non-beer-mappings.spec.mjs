@@ -28,6 +28,6 @@ test('exclude non-beer without selecting beer or volume', async ({page}) => {
   await expect(page.getByRole('heading',{name:'Demand forecasts'})).toBeVisible();
   await expect(page.getByText('1 unmapped POS variants.')).toHaveCount(0);
   const coverage = await page.coverage.stopJSCoverage();
-  await mkdir('coverage/frontend',{recursive:true});
-  await writeFile('coverage/frontend/non-beer.json', JSON.stringify(coverage));
+  await mkdir('frontend-coverage',{recursive:true});
+  await writeFile('frontend-coverage/non-beer.json', JSON.stringify(coverage));
 });
