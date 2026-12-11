@@ -240,3 +240,24 @@ Migration: stop the worker and app, prepare the new directory, copy existing ver
 Restore drill: use a disposable data mount and a verified snapshot, with all services stopped in that disposable deployment. Restore into an empty database path using --offline-confirmed, verify the restored database, compare representative stock counts, beers and mappings, and confirm that the source database is unchanged. Never rehearse a restore against the live production database. CI uses synthetic data only.
 
 Separate mount paths are not proof of separate physical disks or fault domains. Host bind-mount ancestry cannot be fully established from inside a container. Verify on the NAS that the backup directory is not nested under the live data directory, and maintain independent off-NAS copies for device failure or accidental deletion.
+
+### Optional BrewCRM wholesale contract v1
+
+Set BREWFORECAST_WHOLESALE_TOKEN to a unique high-entropy secret of at least
+32 characters on both services. An empty or short token disables access.
+Use HTTPS on a private network. POST /api/v1/wholesale/projection requires
+Authorization Bearer credentials and X-BrewForecast-Request set to 1.
+This service credential cannot substitute for operator credentials elsewhere.
+
+Send a complete events array (up to 1000) with event_id, variant_id,
+package (can, draft or sixtel), integer quantity, state and optional receipt
+number. Each variant must map to the correct package volume in BrewForecast.
+Identical retries are idempotent. Conflicting entries return 409. A matching
+noncancelled sale supersedes a commitment. Potential, fulfilled and cancelled
+events add zero committed_ml. Only include a receipt when it fully settles
+the event. Split partial orders into distinct event IDs before reconciliation.
+
+The response contains current inventory in ml, POS watermark, active equipment
+capacity, scheduled batches and a separate demand projection. No CRM identity
+or contact data is accepted. The projection never writes inventory, receipts
+or the training history. Existing forecasts remain independent.
