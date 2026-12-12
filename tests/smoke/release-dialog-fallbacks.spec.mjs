@@ -12,7 +12,7 @@ test('release dialog supports nonmodal fallback and absent release metadata',asy
     contentType:'text/html',
     body:'<!doctype html><html><head><script src="/whats-new.js" defer></script></head><body><button data-whats-new hidden>Notes</button></body></html>'
   }));
-  await page.route('**/changelog.json',route=>route.fulfill({json:mode==='missing'?{current:'2.0.0'}:{
+  await page.route('**/changelog.json',route=>route.fulfill({json:mode==='missing'?{current:'2.0.0',releases:null}:{
     current:'3.0.0',releases:[
       {version:null,sections:[{title:'Unknown',items:[{text:'Unknown version'}]}]},
       {version:'nonnumeric',sections:[{title:'Invalid',items:[{text:'Invalid version'}]}]},
