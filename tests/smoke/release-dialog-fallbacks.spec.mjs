@@ -16,6 +16,7 @@ test('release dialog supports nonmodal fallback and absent release metadata',asy
     current:'3.0.0',releases:[
       {version:null,sections:[{title:'Unknown',items:[{text:'Unknown version'}]}]},
       {version:'nonnumeric',sections:[{title:'Invalid',items:[{text:'Invalid version'}]}]},
+      {version:'2.9'},
       {version:'3',sections:[{title:'Features',items:[{text:'New forecast'}]}]}
     ]
   }}));
