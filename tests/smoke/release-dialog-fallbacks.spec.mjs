@@ -33,6 +33,7 @@ test('release dialog supports nonmodal fallback and absent release metadata',asy
   mode='versions';
   await page.reload();
   await expect(dlg).toHaveAttribute('open','');
+  await expect(dlg).toContainText('v2.9');
   await expect(dlg).toContainText('New forecast');
   await expect(dlg).not.toContainText('Unknown version');
   await expect(dlg).not.toContainText('Invalid version');
