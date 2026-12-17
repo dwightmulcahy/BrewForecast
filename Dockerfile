@@ -20,7 +20,7 @@ WORKDIR /app
 COPY --from=build /app/dist/web ./public
 COPY requirements.txt ./
 ## CVE-2026-115791: require the patched Alpine Python runtime and bytecode packages.
-RUN apk upgrade --no-cache && apk add --no-cache 'python3>=3.14.11-r0' 'pyc>=3.14.11-r0' tzdata \
+RUN apk upgrade --no-cache && apk add --no-cache 'python3>=3.14.11-r0' 'pyc>=3.14.11-r0' 'sqlite-libs>=3.54.1-r1' tzdata \
  && apk add --no-cache --virtual .python-build-deps py3-pip \
  && python3 -m venv /opt/venv \
  && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt \
