@@ -20,7 +20,12 @@ WORKDIR /app
 COPY --from=build /app/dist/web ./public
 COPY requirements.txt ./
 ## CVE-2026-115791: require the patched Alpine Python runtime and bytecode packages.
-RUN apk upgrade --no-cache && apk add --no-cache 'python3>=3.14.11-r0' 'pyc>=3.14.11-r0' 'sqlite-libs>=3.54.1-r1' tzdata \
+## CVE-2026-119586: require patched sqlite-libs 3.54.1-r1. The Alpine aarch64 mirror
+## has not published r1 yet, so arm64 accepts r0 for now (apk still takes r1 once it
+## lands). Remove the arm64 exception when aarch64 ships 3.54.1-r1.
+ARG TARGETARCH
+RUN case "$TARGETARCH" in arm64) SQLITE_MIN=3.54.1-r0 ;; *) SQLITE_MIN=3.54.1-r1 ;; esac \
+ && apk upgrade --no-cache && apk add --no-cache 'python3>=3.14.11-r0' 'pyc>=3.14.11-r0' "sqlite-libs>=$SQLITE_MIN" tzdata \
  && apk add --no-cache --virtual .python-build-deps py3-pip \
  && python3 -m venv /opt/venv \
  && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt \
