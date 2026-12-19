@@ -18,6 +18,7 @@ from brewforecast.loyverse import LoyverseError
 from brewforecast.sync import timestamp
 from brewforecast.seasonal import seasonal_candidate, project_monthly, combined_candidate, project_combined, project_calendar
 from brewforecast.hybrid import hybrid_candidate
+from brewforecast.horizon_backtest import evaluate_horizons, exclude_receipt_gaps
 from brewforecast.pos_monthly_history import eligible_monthly_rows
 from brewforecast.serving_history import serving_history, serving_ml
 
@@ -305,7 +306,7 @@ def depletion_trajectory(stock, model, today, receipts=(), *, horizon=180):
     return points
 
 
-def forecasts(db, *, now=None, tz=None):
+def forecasts(db, *, now=None, tz=None, include_backtests=False):
     now = now or datetime.now(timezone.utc)
     tz = tz or ZoneInfo(os.environ.get("TZ", "America/Costa_Rica"))
     today = now.astimezone(tz).date()
@@ -357,7 +358,7 @@ def forecasts(db, *, now=None, tz=None):
         values, excluded = eligible_days(db, beer["id"], stock_type, combined, start, today, tz, dates=dates)
         annual_history = []
         annual_start = max(first or today, min(combined, default=today), today - timedelta(days=1096), cutover)
-        if (today - annual_start).days >= 730:
+        if include_backtests or (today - annual_start).days >= 730:
             annual_dates = []
             annual_values, _ = eligible_days(db, beer["id"], stock_type, combined, annual_start, today, tz, dates=annual_dates)
             annual_history = list(zip(annual_dates, annual_values))
@@ -372,6 +373,8 @@ def forecasts(db, *, now=None, tz=None):
                "history_start_after_reconciliation": cutover.isoformat() if reconciled else None,
                "excluded_stockout_days": excluded, "history_quality": "partial",
                "forecast": model, "channel_forecasts": channel_models, "status": "insufficient_history"}
+        if include_backtests:
+            row["horizon_backtests"] = evaluate_horizons(exclude_receipt_gaps(annual_history, history, today), today)
         if model:
             if model["month_weekday_profile_ml"] is not None:
                 row.update(project_profile(state["volume_ml"], model, lead, beer["safety_days"], today))
@@ -442,5 +445,19 @@ def forecast_router(database):
         with connection(database) as db:
             db.execute("BEGIN")
             return forecasts(db)
+
+    @router.get("/forecast/backtests")
+    def get_backtests():
+        with connection(database) as db:
+            db.execute("BEGIN")
+            result = forecasts(db, include_backtests=True)
+            return {"as_of": result["as_of"], "stale_sales": result["stale_sales"],
+                    "scope": "physical_pool_daily_demand",
+                    "validation": "non_overlapping_calendar_windows",
+                    "forecasts": [{"beer_id": row["beer_id"], "stock_type": row["stock_type"],
+                                   "provisional": row["provisional"],
+                                   "history_quality": row["history_quality"],
+                                   "horizons": row["horizon_backtests"]}
+                                  for row in result["forecasts"]]}
 
     return router
