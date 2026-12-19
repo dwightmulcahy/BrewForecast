@@ -19,6 +19,7 @@ from brewforecast.sync import timestamp
 from brewforecast.seasonal import seasonal_candidate, project_monthly, combined_candidate, project_combined, project_calendar
 from brewforecast.hybrid import hybrid_candidate
 from brewforecast.pos_monthly_history import eligible_monthly_rows
+from brewforecast.serving_history import serving_history, serving_ml
 
 WINDOWS = (7, 30, 90)
 MIN_DAYS = 14
@@ -178,6 +179,7 @@ def project_daily(stock, profile, lead, safety, today, receipts=()):
 
 def daily_sales(db, tz, today):
     mappings = {r["variant_id"]: dict(r) for r in db.execute("SELECT * FROM product_mappings")}
+    history = serving_history(db)
     sales = defaultdict(lambda: defaultdict(int))
     first = None
     for row in db.execute("SELECT payload FROM pos_records WHERE resource='receipts'"):
@@ -185,7 +187,8 @@ def daily_sales(db, tz, today):
         if receipt.get("cancelled_at") or receipt.get("receipt_type") != "SALE":
             continue
         try:
-            day = datetime.fromisoformat(timestamp(receipt.get("receipt_date") or receipt.get("created_at"))).astimezone(tz).date()
+            instant = datetime.fromisoformat(timestamp(receipt.get("receipt_date") or receipt.get("created_at")))
+            day = instant.astimezone(tz).date()
         except LoyverseError:
             continue
         if day >= today:
@@ -199,7 +202,7 @@ def daily_sales(db, tz, today):
                 quantity = Decimal(str(line.get("quantity")))
                 if not quantity.is_finite() or not 0 < quantity <= 1000000:
                     continue
-                volume = int((quantity * mapping["serving_ml"]).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+                volume = int((quantity * serving_ml(mapping, history, instant)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
             except (InvalidOperation, ValueError):
                 continue
             sales[(mapping["beer_id"], mapping["channel"])][day] += volume

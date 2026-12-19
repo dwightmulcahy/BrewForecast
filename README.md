@@ -261,3 +261,31 @@ The response contains current inventory in ml, POS watermark, active equipment
 capacity, scheduled batches and a separate demand projection. No CRM identity
 or contact data is accepted. The projection never writes inventory, receipts
 or the training history. Existing forecasts remain independent.
+
+### Effective-dated POS serving volume changes
+
+Schema 17 adds an explicit per-variant serving history without changing existing
+mappings or receipt records. The operator-authenticated GET and POST
+`/api/pos/mappings/{variant_id}/serving-history` endpoints list and append
+changes. POST requires `effective_date` (a Costa Rica calendar date),
+integer `serving_ml`, a reason of at least ten characters, and
+`confirm_historical_recalculation: true`, plus the normal write protection
+header. A change takes effect at local midnight, including for historical
+receipts; the most recent applicable change wins. Dates before the first
+change retain the existing mapping volume. A future change does not affect
+current stock or wholesale projections. Repeating an identical entry is
+idempotent; a conflicting entry at the same date is rejected. Existing
+historical remapping is blocked once a variant has dated serving history,
+to prevent inadvertently changing its baseline.
+
+For example, configure a 473 ml baseline and an explicit 355 ml change
+only after independently confirming the actual transition date. Existing
+monthly packaging defaults use August 1, 2026; they do not prove when a
+particular POS variant changed. Do not infer a transition from a current
+serving size. Variants that were replaced rather than reused may not need
+dated changes. This API recalculates historical receipt-based physical
+depletion, daily demand and current wholesale quantities; the aggregate
+monthly report and packaging-setting workflow remain distinct. Verify a
+disposable copy and physical counts before applying changes to live data.
+A browser editor and audited correction of an already-recorded date are
+not included in this API increment.

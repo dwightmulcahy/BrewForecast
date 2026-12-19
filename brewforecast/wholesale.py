@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from brewforecast.db import connection
 from brewforecast.inventory import inventory_snapshot
+from brewforecast.serving_history import serving_history, serving_ml
 
 PATH = "/api/v1/wholesale/projection"
 
@@ -52,6 +53,8 @@ def project(database, snapshot):
             )
         }
         rows = []
+        history = serving_history(db)
+        now = datetime.now(timezone.utc)
         for event in unique.values():
             mapping = variants.get(event.variant_id)
             if not mapping:
@@ -75,7 +78,7 @@ def project(database, snapshot):
             state = (
                 "fulfilled" if matched and event.state != "cancelled" else event.state
             )
-            volume = mapping["serving_ml"] * event.quantity
+            volume = serving_ml(mapping, history, now) * event.quantity
             rows.append(
                 {
                     "event_id": event.event_id,
@@ -89,7 +92,7 @@ def project(database, snapshot):
             )
         return {
             "version": 1,
-            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "generated_at": now.isoformat(),
             "demand": rows,
             "receipt_watermark": inventory["receipt_watermark"],
             "stocks": inventory["stocks"],

@@ -13,6 +13,7 @@ from brewforecast.logging_config import event as log_event
 from brewforecast.sync import timestamp
 from brewforecast.loyverse import LoyverseError
 from brewforecast.packaging import effective_packaging
+from brewforecast.serving_history import serving_history, serving_ml
 
 
 class StockEvent(BaseModel):
@@ -203,6 +204,7 @@ def inventory_snapshot(db):
     beers = [dict(r) for r in db.execute("SELECT * FROM beers ORDER BY name")]
     mappings = {r["variant_id"]: dict(r) for r in db.execute("SELECT * FROM product_mappings")}
     beer_by_id = {beer["id"]: beer for beer in beers}
+    history = serving_history(db)
     states = {}
     for beer in beers:
         for stock_type in ("draft", "can"):
@@ -258,7 +260,7 @@ def inventory_snapshot(db):
                 quantity = Decimal(str(line.get("quantity")))
                 if not quantity.is_finite() or quantity <= 0 or quantity > 1000000:
                     raise ValueError("Invalid quantity")
-                used = int((quantity * mapping["serving_ml"]).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+                used = int((quantity * serving_ml(mapping, history, datetime.fromisoformat(sold_at))).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
             except (InvalidOperation, ValueError):
                 invalid += 1
                 continue
