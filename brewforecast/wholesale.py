@@ -56,6 +56,9 @@ def project(database, snapshot):
             mapping = variants.get(event.variant_id)
             if not mapping:
                 raise HTTPException(422, "Unmapped variant")
+            expected_channel = {"draft": "draft", "can": "can", "sixtel": "distribution"}[event.package]
+            if mapping["channel"] != expected_channel:
+                raise HTTPException(422, "Package does not match the POS variant channel")
             receipt = db.execute(
                 "SELECT payload FROM pos_records WHERE resource='receipts' AND record_id=?",
                 (event.receipt,),
