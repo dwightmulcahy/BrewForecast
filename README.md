@@ -287,8 +287,17 @@ dated changes. This API recalculates historical receipt-based physical
 depletion, daily demand and current wholesale quantities; the aggregate
 monthly report and packaging-setting workflow remain distinct. Verify a
 disposable copy and physical counts before applying changes to live data.
-A browser editor and audited correction of an already-recorded date are
-not included in this API increment.
+Schema 18 adds audited correction and reversal. POST
+`/api/pos/mappings/{variant_id}/serving-history/{effective_date}/correct`
+requires the selected entry's exact `expected_recorded_at`, a reason,
+historical recalculation confirmation, and either a replacement object
+with effective_date and serving_ml or null to remove that override.
+The replacement date cannot collide with another recorded change.
+The operation is transactional; stale entries are rejected. GET
+`/api/pos/mappings/{variant_id}/serving-audit` returns previous and
+replacement records, reason and timestamp. Removing an override returns
+volume selection to the next applicable earlier entry or baseline. An
+operator-facing browser editor remains to be implemented.
 
 
 ### Calendar-horizon backtest diagnostics

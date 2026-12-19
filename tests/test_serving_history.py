@@ -78,3 +78,45 @@ def test_effective_dated_receipts_and_wholesale(tmp_path, monkeypatch):
     with connection(path) as db:
         assert db.execute("SELECT count(*) FROM variant_serving_history").fetchone()[0] == 2
         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_serving_history_correction_preserves_audit_and_conflicts(tmp_path):
+    path = tmp_path / "db"
+    initialize(path)
+    with connection(path) as db:
+        db.execute("DROP TABLE variant_serving_audit")
+        db.execute("PRAGMA user_version=17")
+        db.execute("INSERT INTO beers(id,name,keg_ml,loss_bps,lead_days,safety_days) VALUES (1,'IPA',19558,0,21,7)")
+        db.execute("INSERT INTO product_mappings VALUES ('can',1,473,'can')")
+        db.execute("INSERT INTO variant_serving_history VALUES ('can','2026-08-01',355,'Confirmed package','old')")
+        db.execute("INSERT INTO variant_serving_history VALUES ('can','2026-09-01',340,'Later package','other')")
+    with TestClient(create_app(path, credentials=AUTH)) as client:
+        base = "/api/pos/mappings/can"
+        url = base + "/serving-history/2026-08-01/correct"
+        payload = {"expected_recorded_at":"old","replacement":{"effective_date":"2026-08-01","serving_ml":350},
+                   "reason":"Correct recorded volume","confirm_historical_recalculation":True}
+        def correct(route=url, **changes):
+            return client.post(route, auth=AUTH, headers=HEADERS, json={**payload, **changes})
+        assert client.get(base+"/serving-audit").status_code == 401
+        assert client.post(url, auth=AUTH, json=payload).status_code == 403
+        assert correct(confirm_historical_recalculation=False).status_code == 422
+        assert correct(base+"/serving-history/2026-07-01/correct").status_code == 404
+        assert correct(expected_recorded_at="stale").status_code == 409
+        assert correct(replacement={"effective_date":"2026-09-01","serving_ml":350}).status_code == 409
+        assert client.get(base+"/serving-audit", auth=AUTH).json() == []
+        changed = correct().json()
+        assert changed["previous"]["serving_ml"] == 355
+        assert changed["replacement"]["serving_ml"] == 350
+        assert correct().status_code == 409
+        moved = correct(expected_recorded_at=changed["changed_at"],
+                        replacement={"effective_date":"2026-07-15","serving_ml":350}).json()
+        assert moved["replacement"]["effective_date"] == "2026-07-15"
+        removed = correct(base+"/serving-history/2026-07-15/correct", expected_recorded_at=moved["changed_at"],
+                          replacement=None).json()
+        assert removed["replacement"] is None
+        assert [entry["effective_date"] for entry in client.get(base+"/serving-history", auth=AUTH).json()] == ["2026-09-01"]
+        audit = client.get(base+"/serving-audit", auth=AUTH).json()
+        assert len(audit) == 3
+        assert audit[0]["new_entry"] is None
+        assert audit[1]["old_entry"]["effective_date"] == "2026-08-01"
+        assert audit[2]["old_entry"]["serving_ml"] == 355
