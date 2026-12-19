@@ -254,6 +254,8 @@ def catalog_router(database):
                 raise HTTPException(409, "Mapping changed; reload before correcting")
             if expected == replacement:
                 return dict(old)
+            if db.execute("SELECT 1 FROM variant_serving_history WHERE variant_id=? LIMIT 1", (variant_id,)).fetchone():
+                raise HTTPException(409, "Mapping has effective-dated serving history; use a new variant or reconcile separately")
             validate_mapping_format(db, replacement)
             try:
                 db.execute("""UPDATE product_mappings SET beer_id=:beer_id,

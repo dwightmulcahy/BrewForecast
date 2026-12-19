@@ -22,6 +22,7 @@ from brewforecast.forecast import forecast_router
 from brewforecast.production import production_router
 from brewforecast.monthly_history import monthly_history_router
 from brewforecast.packaging import packaging_router
+from brewforecast.serving_history import serving_history_router
 from brewforecast.worker_status import read_status
 from brewforecast.worker_health import check as check_worker_health
 from brewforecast.log_api import logs_router
@@ -166,6 +167,7 @@ def create_app(database=None, *, public=None, credentials=None):
     app.include_router(production_router(database))
     app.include_router(monthly_history_router(database))
     app.include_router(packaging_router(database))
+    app.include_router(serving_history_router(database))
 
     if public.is_dir():
         app.mount("/", StaticFiles(directory=public, html=True), name="web")
