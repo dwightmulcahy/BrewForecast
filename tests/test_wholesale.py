@@ -76,3 +76,31 @@ def test_wholesale_snapshot(tmp_path, monkeypatch):
             ]
             == "cancelled"
         )
+
+
+def test_package_must_match_variant_channel(tmp_path, monkeypatch):
+    database = tmp_path / "db"
+    token = "integration-fixture-" * 3
+    monkeypatch.setenv("BREWFORECAST_WHOLESALE_TOKEN", token)
+    headers = {"Authorization": "Bearer " + token, "X-BrewForecast-Request": "1"}
+    with TestClient(create_app(database, credentials=("user", "password"))) as client:
+        with connection(database) as db:
+            db.execute("INSERT INTO beers(name,keg_ml,loss_bps,lead_days,safety_days) VALUES('IPA',19558,0,7,2)")
+            db.executemany("INSERT INTO product_mappings VALUES (?,1,?,?)",
+                           [("d", 473, "draft"), ("c", 355, "can"), ("k", 19558, "distribution")])
+        for variant, valid_package, serving in (("d", "draft", 473), ("c", "can", 355), ("k", "sixtel", 19558)):
+            for package in ("draft", "can", "sixtel"):
+                event = dict(event_id="quote", variant_id=variant, quantity=2,
+                             package=package, state="committed")
+                response = client.post(PATH, json={"events": [event]}, headers=headers)
+                if package == valid_package:
+                    assert response.status_code == 200
+                    result = response.json()["demand"][0]
+                    assert result["package"] == package
+                    assert result["committed_ml"] == 2 * serving
+                else:
+                    assert response.status_code == 422
+                    assert response.json()["detail"] == "Package does not match the POS variant channel"
+        with connection(database) as db:
+            assert db.execute("SELECT count(*) FROM stock_events").fetchone()[0] == 0
+            assert db.execute("SELECT count(*) FROM pos_records").fetchone()[0] == 0
