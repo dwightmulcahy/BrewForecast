@@ -289,3 +289,21 @@ monthly report and packaging-setting workflow remain distinct. Verify a
 disposable copy and physical counts before applying changes to live data.
 A browser editor and audited correction of an already-recorded date are
 not included in this API increment.
+
+
+### Calendar-horizon backtest diagnostics
+
+The authenticated GET /api/forecast/backtests endpoint returns per-physical-pool
+rolling-origin diagnostics for 7, 14, 30, 60, 90 and 180 calendar-day demand.
+It is separate from the normal dashboard forecast request. The evaluation
+uses up to three years of available receipt history and skips any target
+window containing a missing or known stockout-censored day. Receipt-free gaps of at least seven days (including a trailing gap) are treated as unknown, not zero demand; shorter gaps and incomplete imports remain a limitation. Each origin
+uses at least 14 eligible observations in the preceding 90 calendar days.
+Non-overlapping targets allow more interpretable sample counts. Recent daily
+rate, weighted moving averages and exponential smoothing compete on the same
+targets; the baseline wins ties. MAE, RMSE, WAPE and bias describe cumulative
+volume errors (WAPE is null for zero observed volume). Results with fewer
+than three windows are explicitly insufficient history. The lowest error
+on these samples is a diagnostic, not an independently confirmed superior
+model or automatic replacement for the operational forecast. Historical POS
+completeness is still unverified; no calibrated intervals are implied.
