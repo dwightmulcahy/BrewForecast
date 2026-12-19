@@ -316,3 +316,20 @@ than three windows are explicitly insufficient history. The lowest error
 on these samples is a diagnostic, not an independently confirmed superior
 model or automatic replacement for the operational forecast. Historical POS
 completeness is still unverified; no calibrated intervals are implied.
+
+### Advisory safety stock policy preview
+
+Authenticated POST /api/forecast/safety-stock/preview evaluates a chosen
+beer and physical stock pool without changing settings or inventory. Choose
+fixed minimum ml, additional calendar days of predicted coverage, or the
+variability approximation. Lead demand follows the selected calendar model
+and the beer's configured brewing/purchase lead days. Variability requires
+at least 28 eligible daily observations; its normal approximation assumes
+independent daily demand and lead-time uncertainty and is not a calibrated
+stockout probability. The caller may supply a target service level,
+lead-time standard deviation and explicit seasonal multiplier. The response
+separates expected lead demand, safety buffer, trigger and physical count.
+A purchased beer reports order rather than brew. Unknown stock or history
+is clearly indicated. This increment previews policies only: it does not
+persist them, reserve stock, account for scheduled receipts in the trigger,
+or alter the existing operational brewing deadline.

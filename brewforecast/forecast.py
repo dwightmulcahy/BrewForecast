@@ -8,7 +8,7 @@ import os
 from statistics import mean
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, StrictBool
 
 from brewforecast.db import connection
@@ -18,6 +18,7 @@ from brewforecast.loyverse import LoyverseError
 from brewforecast.sync import timestamp
 from brewforecast.seasonal import seasonal_candidate, project_monthly, combined_candidate, project_combined, project_calendar
 from brewforecast.hybrid import hybrid_candidate
+from brewforecast import safety_stock
 from brewforecast.horizon_backtest import evaluate_horizons, exclude_receipt_gaps
 from brewforecast.pos_monthly_history import eligible_monthly_rows
 from brewforecast.serving_history import serving_history, serving_ml
@@ -445,6 +446,19 @@ def forecast_router(database):
         with connection(database) as db:
             db.execute("BEGIN")
             return forecasts(db)
+
+    @router.post("/forecast/safety-stock/preview")
+    def preview_safety_stock(policy: safety_stock.PolicyPreview):
+        with connection(database) as db:
+            db.execute("BEGIN")
+            result = forecasts(db)
+            row = next((row for row in result["forecasts"] if
+                        row["beer_id"] == policy.beer_id and row["stock_type"] == policy.stock_type), None)
+            if row is None:
+                raise HTTPException(404, "Active beer stock pool not found")
+            beer = db.execute("SELECT lead_days,purchase_lead_days FROM beers WHERE id=?", (policy.beer_id,)).fetchone()
+            lead = beer["purchase_lead_days"] if row["supply_type"] == "purchased" else beer["lead_days"]
+            return safety_stock.preview(row, lead, date.fromisoformat(result["as_of"]), policy)
 
     @router.get("/forecast/backtests")
     def get_backtests():
