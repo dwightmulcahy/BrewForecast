@@ -17,8 +17,10 @@ def sample():
 
 def test_metrics():
     result = metrics([100,200],[80,240])
-    assert result == pytest.approx({"observations":2,"mae_ml":30,"bias_ml":10,"wape_pct":20})
+    assert result == pytest.approx({"observations":2,"mae_ml":30,"rmse_ml":(1000)**0.5,"mase":None,"bias_ml":10,"wape_pct":20})
     assert metrics([0,0],[10,20])["wape_pct"] is None
+    assert metrics([100,200],[80,240],[10,40])["mase"] == 1.5
+    assert metrics([100,200],[80,240],[10,0])["mase"] is None
 
 
 def test_rolling_comparison():
@@ -62,7 +64,7 @@ def test_aligned_series():
     actual = [p["actual_ml"] for p in points]
     assert actual[0] == 31 * 6 * 473
     for model in ("recent_daily_rate", "historical_seasonal"):
-        assert metrics(actual, [p[model + "_ml"] for p in points]) == result["models"][model]
+        assert metrics(actual, [p[model + "_ml"] for p in points], [p["naive_scale_ml"] for p in points]) == result["models"][model]
     assert evaluate_channel([], date(2025,1,1), "taproom")["series"] == []
 
 
@@ -80,3 +82,28 @@ def test_partial_year_backtest_has_no_target_or_future_leakage():
         assert comparison["actual_ml"] == target_row["taproom_pints"] * 473 * 50
         assert comparison["historical_seasonal_ml"] == point["historical_seasonal_ml"]
         assert comparison["recent_daily_rate_ml"] == point["recent_daily_rate_ml"]
+        assert comparison["naive_scale_ml"] == point["naive_scale_ml"]
+
+
+def test_mase_scale_ignores_gaps_and_handles_constant_history():
+    rows = sample()
+    for row in rows:
+        row["taproom_pints"] = 100
+    cutoff = date(2025, 1, 1)
+    result = evaluate_channel(rows, cutoff, "taproom")
+    assert result["status"] == "available"
+    assert all(p["naive_scale_ml"] == 0 for p in result["series"])
+    assert all(model["mase"] is None for model in result["models"].values())
+
+    rows = sample()
+    rows = [r for r in rows if r["month"] != "2022-03-01"]
+    result = evaluate_channel(rows, cutoff, "taproom")
+    for point in result["series"]:
+        training = {date.fromisoformat(r["month"]): r["taproom_pints"] * r["pint_ml"]
+                    for r in rows if r["month"] < point["month"]}
+        pairs = []
+        for month, value in training.items():
+            previous = date(month.year - (month.month == 1), (month.month - 2) % 12 + 1, 1)
+            if previous in training:
+                pairs.append(abs(value - training[previous]))
+        assert point["naive_scale_ml"] == pytest.approx(sum(pairs) / len(pairs))
