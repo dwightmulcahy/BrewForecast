@@ -212,7 +212,7 @@ def eligible_days(db, beer_id, stock_type, sales, start, today, tz, *, dates=Non
     # packaging also ends it. Unknown history remains flagged as such.
     changes = defaultdict(list)
     for row in db.execute("""SELECT occurred_at,kind,volume_ml FROM stock_events
-        WHERE beer_id=? AND stock_type=? AND kind IN ('count','packaged')
+        WHERE beer_id=? AND stock_type=? AND kind IN ('count','packaged') AND deleted_at IS NULL
         ORDER BY occurred_at,id""", (beer_id, stock_type)):
         day = datetime.fromisoformat(row["occurred_at"]).astimezone(tz).date()
         changes[day].append((row["kind"], row["volume_ml"]))
