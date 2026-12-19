@@ -316,3 +316,21 @@ than three windows are explicitly insufficient history. The lowest error
 on these samples is a diagnostic, not an independently confirmed superior
 model or automatic replacement for the operational forecast. Historical POS
 completeness is still unverified; no calibrated intervals are implied.
+
+
+### Read-only production slot preview
+
+Authenticated POST /api/production/slot-preview (normal write-protection header)
+accepts beer_id, earliest_brew_date, latest_ready_date, fermentation_days,
+conditioning_days, draft_ml and can_ml. It searches up to 365 calendar days,
+with explicitly supplied stage durations, for the earliest feasible
+non-overlapping slot. It selects active vessels that can hold the proposed
+total packaged yield, preferring the smallest available capacity and then
+stable equipment ID. The response either contains the proposed vessel IDs
+and dates or an infeasibility reason. Purchased beer and invalid stock
+formats are rejected. It never creates a batch or changes inventory.
+Operators may use the resulting proposal with a unique batch_key in the
+existing batch creation endpoint, which independently rechecks constraints.
+This is an insertion preview, not a global demand optimizer; it does not
+model cleaning buffers, maintenance dates, locked schedules or actual tank
+occupancy beyond currently recorded active reservations.
