@@ -495,6 +495,68 @@ function breweryForecast(rows) {
     el('div',{className:'fields'},...selected.map(s=>el('label',{},s.checkbox,text('span',s.row.name+' · '+s.row.stock_type)))),output);
 }
 
+function demandAccuracy(forecasts) {
+  const content=el('div',{});
+  const notice=el('p',{role:'status'});
+  const load=el('button',{type:'button',textContent:'Load / refresh demand accuracy'});
+  const percent=value=>Number.isFinite(value)?value.toFixed(1)+'%':'Unavailable';
+  load.addEventListener('click',async()=>{
+    load.disabled=true;
+    notice.textContent='Evaluating historical forecast windows…';
+    try {
+      const report=await api('forecast/backtests');
+      const pools=report.forecasts;
+      if(!pools.length){
+        content.replaceChildren(text('p','No eligible beer pools.'));
+        notice.textContent='No forecasts to evaluate.';
+        return;
+      }
+      const pool=field('Accuracy beer / pool','pool','select','0',pools.map((r,i)=>{
+        const beer=forecasts.find(f=>f.beer_id===r.beer_id&&f.stock_type===r.stock_type);
+        return [i,(beer?.name??'Beer '+r.beer_id)+' · '+r.stock_type];
+      }));
+      const horizon=field('Accuracy horizon','horizon','select','30',[7,14,30,60,90,180].map(d=>[d,d+' days']));
+      const output=el('div',{});
+      function draw(){
+        const selected=pools[Number(pool.querySelector('select').value)];
+        const profile=selected.horizons[horizon.querySelector('select').value];
+        const uncertainty=profile?.uncertainty;
+        const nodes=[text('p',selected.provisional?'Data provisional: sales or mappings incomplete.':'Historical availability may be incomplete.'),
+          text('p','Complete held-out windows: '+(profile?.evaluation_windows??0))];
+        if(profile?.models){
+          nodes.push(text('p','Lowest historical MAE: '+profile.preferred_model.replaceAll('_',' ')),
+            table(['Model','MAE','RMSE','WAPE','Bias'],Object.entries(profile.models).map(([name,m])=>[
+              name.replaceAll('_',' '),formatVolume(m.mae_ml),formatVolume(m.rmse_ml),percent(m.wape_pct),formatVolume(m.bias_ml)])));
+        }else nodes.push(text('p','Insufficient comparable history for model evaluation.'));
+        if(uncertainty?.scenarios){
+          const band=uncertainty.scenarios;
+          nodes.push(text('h4','Qualified baseline demand scenarios'),
+            table(['Low (P10)','Median (P50)','High (P90)'],[[formatVolume(band.p10_ml),formatVolume(band.p50_ml),formatVolume(band.p90_ml)]]),
+            text('p','Observed interval coverage: '+percent(uncertainty.observed_interval_coverage_pct)+' across '+uncertainty.coverage_windows+' held-out windows.'),
+            text('p','Empirical stock pressure without incoming supply: '+percent(uncertainty.stock_pressure_pct)+'. Not a calibrated stockout probability.'));
+        }else nodes.push(text('p','Insufficient comparable residual history for demand scenarios.'));
+        if(profile?.windows?.length){
+          const windows=profile.windows;
+          const methods=Object.keys(windows[0].predictions_ml);
+          nodes.push(detailTable('Historical window drilldown',['Start','End (exclusive)','Actual',...methods.map(m=>m.replaceAll('_',' '))],
+            windows.map(w=>[w.origin,w.end_exclusive,formatVolume(w.actual_ml),...methods.map(m=>formatVolume(w.predictions_ml[m]))])));
+        }
+        output.replaceChildren(...nodes);
+      }
+      pool.addEventListener('change',draw);horizon.addEventListener('change',draw);
+      content.replaceChildren(el('div',{className:'fields'},pool,horizon),output);
+      draw();
+      notice.textContent='As of '+report.as_of+(report.stale_sales?' · POS data stale':'');
+    }catch(error){
+      content.replaceChildren();
+      notice.textContent=error.message;
+    }finally{load.disabled=false;}
+  });
+  return el('details',{className:'editor'},text('summary','Per-beer forecast accuracy'),
+    text('p','Compare baseline and candidate forecasts on complete non-overlapping calendar windows. The lowest historical error does not automatically replace the operational model.'),
+    load,notice,content);
+}
+
 async function forecasts() {
   const data = await api('forecasts');
   const settings = form('Forecast demand settings', [field('Include external keg distribution in stock demand','include_keg_distribution','checkbox',data.settings?.include_keg_distribution ?? true)], 'Save forecast settings', f=>api('forecast/settings','PUT',{include_keg_distribution:f.include_keg_distribution.checked}));
@@ -516,9 +578,10 @@ async function forecasts() {
       ({draft:'Taproom draft',distribution:'Distribution kegs',can:f.shared_keg_inventory?'On-demand cans':'Packaged cans'})[channel]+': '+(detail.forecast ? formatVolume(detail.forecast.daily_ml)+' / day' : detail.status.replaceAll('_',' ')))),
     text('p', f.provisional ? 'Provisional: incomplete or stale data.' : 'Historical stock availability may be incomplete.'),
     ...(f.with_scheduled_supply?.stockout_date ? [text('p','Conditional stockout with scheduled supply: '+f.with_scheduled_supply.stockout_date),text('p',(f.supply_type==='purchased'?'Conditional order date: ':'Conditional brew date: ')+f.with_scheduled_supply.brew_date)] : []),
-    ...(f.scheduled_receipts??[]).map(r=>text('p','Planned receipt: '+r.ready_date+' · '+formatVolume(r.volume_ml))),depletionChart(f)));
+    ...(f.scheduled_receipts??[]).map(r=>text('p','Planned receipt: '+r.ready_date+' · '+formatVolume(r.volume_ml))),
+    ...(f.configured_safety_stock?[text('p','Configured safety stock (advisory): '+formatVolume(f.configured_safety_stock.safety_stock_ml)),text('p','Configured trigger: '+formatVolume(f.configured_safety_stock.reorder_point_ml))]:[]),depletionChart(f)));
   return [text('h2','Demand forecasts'), text('p','As of ' + data.as_of), settings, text('p','Excluding distribution changes projected demand only; recorded sales and physical stock deductions remain unchanged. Separate channel estimates remain visible.'), ...warnings.map(w => el('p',{className:'warning',textContent:w})),
-    ...(cards.length?[breweryForecast(data.forecasts)]:[]), cards.length ? el('div',{className:'cards'},...cards) : text('p','Add beers and import sales to begin forecasting.')];
+    ...(cards.length?[breweryForecast(data.forecasts),demandAccuracy(data.forecasts)]:[]), cards.length ? el('div',{className:'cards'},...cards) : text('p','Add beers and import sales to begin forecasting.')];
 }
 
 function inventoryVisuals(stocks,events,beers,forecasts) {
