@@ -107,8 +107,8 @@ test('dashboard coverage across operational workflows', async ({page}) => {
   await page.getByLabel('Beer',{exact:true}).selectOption('1');
   await page.getByRole('button',{name:'Save mapping'}).click();
   await expect(page.getByText('Saved.',{exact:true})).toBeVisible();
-  await page.locator('#main details summary').click();
-  const correction=page.locator('#main details form');
+  await page.getByText('Pint · IPA',{exact:true}).click();
+  const correction=page.locator('form').filter({has:page.getByRole('heading',{name:'Correct historical mapping'})});
   await correction.getByLabel('Reason (at least 10 characters)').fill('Correct serving size');
   await correction.getByRole('button',{name:'Apply correction'}).click();
   await expect(page.getByText('Confirm historical recalculation first.')).toBeVisible();

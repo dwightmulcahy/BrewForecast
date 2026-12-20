@@ -370,3 +370,12 @@ history yields null scenarios. Stock pressure is the fraction of empirical
 demand samples reaching known opening stock (zero-demand samples excluded).
 It assumes no incoming production, is not a calibrated stockout probability,
 and must not be interpreted as an operational forecast or a brewing trigger.
+
+To manage effective-dated receipt volumes, open Settings → POS mappings, expand
+a mapped beer variant, then expand **Dated serving history** and load its records.
+Enter the confirmed local effective date, volume in mL and reason, and acknowledge
+historical recalculation. Corrections can move an effective date or change the
+volume; reversals remove an incorrect dated override while retaining its audit
+record. Refresh after a concurrent edit. The base mapping applies before the
+first override. Verify the actual effective date from brewery records and
+reconcile physical stock after changing historical volumes.
