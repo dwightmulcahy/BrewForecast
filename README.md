@@ -350,3 +350,13 @@ existing batch creation endpoint, which independently rechecks constraints.
 This is an insertion preview, not a global demand optimizer; it does not
 model cleaning buffers, maintenance dates, locked schedules or actual tank
 occupancy beyond currently recorded active reservations.
+
+The opt-in calendar-horizon backtests also return `uncertainty`: qualified
+P10/P50/P90 empirical demand scenarios using the fixed recent-rate baseline
+and residuals from at least ten complete, non-overlapping historical windows.
+The observed interval coverage uses only prior residuals at each evaluation
+origin. With few validation windows, coverage remains very uncertain; missing
+history yields null scenarios. Stock pressure is the fraction of empirical
+demand samples reaching known opening stock (zero-demand samples excluded).
+It assumes no incoming production, is not a calibrated stockout probability,
+and must not be interpreted as an operational forecast or a brewing trigger.

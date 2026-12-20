@@ -1,6 +1,6 @@
 """Calendar-horizon diagnostics using strictly earlier eligible observations."""
 from datetime import date, timedelta
-from math import sqrt
+from math import ceil, sqrt
 from statistics import mean
 
 HORIZONS = (7, 14, 30, 60, 90, 180)
@@ -36,7 +36,47 @@ def exclude_receipt_gaps(history, diagnostics, as_of):
     return [(day, value) for day, value in history if not any(left <= day <= right for left, right in gaps)]
 
 
-def evaluate_horizons(history, as_of):
+MIN_RESIDUALS = 10
+
+
+def demand_samples(point, residuals):
+    return sorted(max(0, point + error) for error in residuals)
+
+
+def scenarios(samples):
+    return {label: samples[ceil(probability * len(samples)) - 1]
+            for label, probability in (("p10_ml", .1), ("p50_ml", .5), ("p90_ml", .9))}
+
+
+def empirical_uncertainty(windows, training, horizon, stock_ml):
+    """Baseline error scenarios, with sequential held-out interval evaluation.
+
+    Residuals from earlier non-overlapping windows alone determine each
+    historical interval. No model selection uses the evaluated targets.
+    """
+    residuals = []
+    assessed = covered = 0
+    for row in windows:
+        point = row["predictions_ml"]["recent_daily_rate"]
+        actual = row["actual_ml"]
+        if len(residuals) >= MIN_RESIDUALS:
+            band = scenarios(demand_samples(point, residuals))
+            assessed += 1
+            covered += int(band["p10_ml"] <= actual <= band["p90_ml"])
+        residuals.append(actual - point)
+    result = {"status": "insufficient_history", "method": "recent_rate_empirical_residuals",
+              "residual_windows": len(residuals), "minimum_residual_windows": MIN_RESIDUALS,
+              "coverage_windows": assessed, "observed_interval_coverage_pct": 100 * covered / assessed if assessed else None,
+              "scenarios": None, "stock_pressure_pct": None}
+    if len(training) >= 14 and len(residuals) >= MIN_RESIDUALS:
+        samples = demand_samples(predictions(training, horizon)["recent_daily_rate"], residuals)
+        result.update(status="qualified_empirical", scenarios=scenarios(samples),
+                      stock_pressure_pct=100 * sum(sample > 0 and sample >= stock_ml for sample in samples) / len(samples)
+                      if stock_ml is not None else None)
+    return result
+
+
+def evaluate_horizons(history, as_of, stock_ml=None):
     """Evaluate non-overlapping complete windows ending before as_of.
 
     Missing or censored days invalidate a target window. Training uses only
@@ -45,6 +85,8 @@ def evaluate_horizons(history, as_of):
     """
     observations = {day: value for day, value in history if day < as_of}
     start = min(observations, default=as_of)
+    current_training = [observations[day] for i in range(90, 0, -1)
+                        if (day := as_of - timedelta(days=i)) in observations]
     results = {}
     for horizon in HORIZONS:
         end = as_of
@@ -69,5 +111,6 @@ def evaluate_horizons(history, as_of):
             preferred = min(METHODS, key=lambda method: models[method]["mae_ml"])
         results[str(horizon)] = {"status": "available" if models else "insufficient_history",
                                  "evaluation_windows": len(windows), "models": models,
-                                 "preferred_model": preferred, "windows": windows}
+                                 "preferred_model": preferred, "windows": windows,
+                                 "uncertainty": empirical_uncertainty(windows, current_training, horizon, stock_ml)}
     return results
