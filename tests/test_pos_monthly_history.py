@@ -209,3 +209,31 @@ def test_review_groups_unmapped_products_only_for_requested_month(tmp_path):
         corrected=pos_monthly_observations(db,requested_month=date(2025,1,1))["rows"][0]
         assert corrected["unmapped_products"] == []
         assert corrected["unmapped_lines"] == 0
+
+
+def test_actual_serving_volumes_are_separate_from_package_equivalents(tmp_path):
+    path = tmp_path / "db"
+    initialize(path)
+    now = datetime(2026, 8, 3, tzinfo=timezone.utc)
+    with connection(path) as db:
+        db.execute("INSERT INTO beers(name,keg_ml,loss_bps,lead_days,safety_days) VALUES ('Test',19558,400,21,7)")
+        db.execute("INSERT INTO product_mappings(variant_id,beer_id,channel,serving_ml) VALUES ('can',1,'can',473)")
+        db.execute("INSERT INTO variant_serving_history VALUES ('can','2026-07-15',355,'Confirmed size change','2026-07-15')")
+        for key, kind, instant, qty in (
+            ('a','SALE','2026-07-15T05:59:00Z',2),
+            ('b','SALE','2026-07-15T06:00:00Z',3),
+            ('c','REFUND','2026-07-20T12:00:00Z',-1),
+        ):
+            payload = {"receipt_type":kind,"receipt_date":instant,"line_items":[{"variant_id":"can","quantity":qty}]}
+            db.execute("INSERT INTO pos_records VALUES ('receipts',?,?,?)", (key, instant, json.dumps(payload)))
+        original = pos_monthly_observations(db, now=now)["rows"][0]
+        assert original["distribution_can_ml"] == 4 * 473
+        assert original["receipt_serving_volume"] == {
+            "basis":"effective_dated_variant_mapping",
+            "actual_sales_ml":{"draft":0,"distribution":0,"can":2011},
+            "actual_refunds_ml":{"draft":0,"distribution":0,"can":355},
+        }
+        db.execute("UPDATE variant_serving_history SET serving_ml=330")
+        corrected = pos_monthly_observations(db, now=now)["rows"][0]
+        assert corrected["receipt_serving_volume"]["actual_sales_ml"]["can"] == 1936
+        assert corrected["fingerprint"] == original["fingerprint"]

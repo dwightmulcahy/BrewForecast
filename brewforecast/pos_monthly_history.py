@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from brewforecast.loyverse import LoyverseError
 from brewforecast.packaging import effective_packaging
 from brewforecast.sync import timestamp
+from brewforecast.serving_history import serving_history, serving_ml
 
 TZ = ZoneInfo("America/Costa_Rica")
 CHANNELS = {"draft": ("taproom_pints", "pint_ml"),
@@ -19,10 +20,12 @@ CHANNELS = {"draft": ("taproom_pints", "pint_ml"),
 def pos_monthly_observations(db, *, now=None, requested_month=None):
     now = now or datetime.now(timezone.utc)
     today = now.astimezone(TZ).date()
-    mappings = {r["variant_id"]: r["channel"] for r in
-                db.execute("SELECT variant_id,channel FROM product_mappings")}
+    mappings = {r["variant_id"]: dict(r) for r in
+                db.execute("SELECT * FROM product_mappings")}
+    history = serving_history(db)
     months = defaultdict(lambda: {"quantities": defaultdict(Decimal),
                                  "first_receipt_day": None, "last_receipt_day": None,
+                                 "actual_sales": defaultdict(Decimal), "actual_refunds": defaultdict(Decimal),
                                  "unmapped_lines": 0, "invalid_lines": 0, "receipt_hashes": []})
     unmapped_details = {}
     invalid_receipts = 0
@@ -40,7 +43,7 @@ def pos_monthly_observations(db, *, now=None, requested_month=None):
         month = day.replace(day=1)
         bucket = months[month]
         evidence = {"id": row["record_id"], "receipt": receipt,
-                    "channels": [mappings.get(line.get("variant_id")) for line in receipt.get("line_items", [])]}
+                    "channels": [mappings.get(line.get("variant_id"), {}).get("channel") for line in receipt.get("line_items", [])]}
         bucket["receipt_hashes"].append(sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest())
         iso = day.isoformat()
         bucket["first_receipt_day"] = min(bucket["first_receipt_day"] or iso, iso)
@@ -52,7 +55,8 @@ def pos_monthly_observations(db, *, now=None, requested_month=None):
             invalid_receipts += 1
             continue
         for line in receipt.get("line_items", []):
-            channel = mappings.get(line.get("variant_id"))
+            mapping = mappings.get(line.get("variant_id"), {})
+            channel = mapping.get("channel")
             if channel == "ignored":
                 continue
             if channel not in CHANNELS:
@@ -77,6 +81,8 @@ def pos_monthly_observations(db, *, now=None, requested_month=None):
                 bucket["invalid_lines"] += 1
                 continue
             bucket["quantities"][channel] += abs(quantity) * (-1 if kind == "REFUND" else 1)
+            actual_key = "actual_refunds" if kind == "REFUND" else "actual_sales"
+            bucket[actual_key][channel] += abs(quantity) * serving_ml(mapping, history, instant)
     watermark = db.execute("SELECT watermark FROM sync_state WHERE resource='receipts'").fetchone()
     verified = {r["month"]: dict(r) for r in db.execute("SELECT * FROM pos_month_verification")}
     for key in verified:
@@ -108,6 +114,15 @@ def pos_monthly_observations(db, *, now=None, requested_month=None):
         # Bind approval to the observed quantities, dates and mapping quality.
         # A late receipt or mapping correction must not silently preserve approval.
         result["fingerprint"] = sha256(json.dumps({"summary": result, "receipts": bucket["receipt_hashes"]}, sort_keys=True).encode()).hexdigest()
+        # Distinct from the legacy package-equivalent monthly report and its
+        # verification fingerprint. A refund is not proof of a physical return.
+        result["receipt_serving_volume"] = {
+            "basis": "effective_dated_variant_mapping",
+            **{metric + "_ml": {
+                channel: int(bucket[metric][channel].quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+                for channel in CHANNELS
+            } for metric in ("actual_sales", "actual_refunds")}
+        }
         if month == requested_month:
             result["unmapped_products"] = list(unmapped_details.values())
         approval = verified.get(result["month"])
