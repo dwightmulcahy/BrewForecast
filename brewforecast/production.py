@@ -1,9 +1,9 @@
 """Production scheduling with exclusive vessel reservations."""
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from brewforecast.db import connection
 from brewforecast.inventory import validate_physical_pool
@@ -90,8 +90,81 @@ def validate_batch(db, batch, excluding=None):
                     raise HTTPException(409, f"{equipment['name']} conflicts with batch {existing['id']}")
 
 
+
+class SlotRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    beer_id: int = Field(gt=0)
+    earliest_brew_date: date
+    latest_ready_date: date
+    fermentation_days: int = Field(ge=1, le=180)
+    conditioning_days: int = Field(ge=1, le=180)
+    draft_ml: int = Field(ge=0, le=100000000)
+    can_ml: int = Field(ge=0, le=100000000)
+
+    @model_validator(mode="after")
+    def validate_window(self):
+        days = (self.latest_ready_date - self.earliest_brew_date).days
+        if not 0 < days <= 365 or not self.draft_ml + self.can_ml:
+            raise ValueError("Positive volume and a planning window of up to 365 days required")
+        return self
+
+
+def preview_slot(db, request):
+    """Read-only earliest feasible insertion into existing exclusive reservations."""
+    beer = db.execute("SELECT * FROM beers WHERE id=? AND active=1", (request.beer_id,)).fetchone()
+    if not beer:
+        raise HTTPException(404, "Active beer not found")
+    if beer["supply_type"] == "purchased":
+        raise HTTPException(422, "Purchased beer cannot be scheduled for brewing")
+    for stock in ("draft", "can"):
+        if getattr(request, stock + "_ml"):
+            validate_physical_pool(db, request.beer_id, stock)
+    total = request.draft_ml + request.can_ml
+    equipment = [dict(row) for row in db.execute(
+        "SELECT * FROM equipment WHERE active=1 AND capacity_ml>=? ORDER BY capacity_ml,id", (total,))]
+    kinds = ("brewhouse", "fermenter", "brite")
+    by_kind = {kind: [item["id"] for item in equipment if item["kind"] == kind] for kind in kinds}
+    unavailable = [kind for kind in kinds if not by_kind[kind]]
+    if unavailable:
+        return {"status": "infeasible", "reason": "insufficient_active_capacity", "equipment_kinds": unavailable}
+    occupied = {}
+    for batch in db.execute("SELECT * FROM batches WHERE status NOT IN ('cancelled','completed')"):
+        for _, ident, start, end in reservations(batch):
+            occupied.setdefault(ident, []).append((date.fromisoformat(start), date.fromisoformat(end)))
+    duration = request.fermentation_days + request.conditioning_days
+    days = (request.latest_ready_date - request.earliest_brew_date).days - duration
+    if days < 0:
+        return {"status": "infeasible", "reason": "production_lead_time_exceeds_window"}
+    blocked = set()
+    for offset in range(days + 1):
+        brew = request.earliest_brew_date + timedelta(days=offset)
+        transfer = brew + timedelta(days=request.fermentation_days)
+        ready = transfer + timedelta(days=request.conditioning_days)
+        choices = {}
+        for kind, start, end in (("brewhouse", brew, brew), ("fermenter", brew, transfer), ("brite", transfer, ready)):
+            for ident in by_kind[kind]:
+                if not any(start <= other_end and other_start <= end for other_start, other_end in occupied.get(ident, ())):
+                    choices[kind + "_id"] = ident
+                    break
+            else:
+                blocked.add(kind)
+        if len(choices) == 3:
+            return {"status": "feasible", "reason": "earliest_available_slot",
+                    "proposal": {"beer_id": request.beer_id, "brew_date": brew.isoformat(),
+                                 "transfer_date": transfer.isoformat(), "ready_date": ready.isoformat(),
+                                 "draft_ml": request.draft_ml, "can_ml": request.can_ml, **choices}}
+    return {"status": "infeasible", "reason": "existing_equipment_reservations",
+            "equipment_kinds": sorted(blocked)}
+
+
 def production_router(database):
     router = APIRouter(prefix="/api/production")
+
+    @router.post("/slot-preview")
+    def slot_preview(request: SlotRequest):
+        with connection(database) as db:
+            db.execute("BEGIN")
+            return preview_slot(db, request)
 
     @router.get("/equipment")
     def equipment():
