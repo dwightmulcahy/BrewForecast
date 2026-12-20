@@ -109,7 +109,58 @@ class SlotRequest(BaseModel):
         return self
 
 
-def preview_slot(db, request):
+class PlanningItem(SlotRequest):
+    request_id: str = Field(min_length=1, max_length=100)
+    priority: int = Field(ge=1, le=5)
+
+
+class EquipmentOutage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    equipment_id: int = Field(gt=0)
+    start: date
+    end: date
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if not 0 <= (self.end - self.start).days <= 365:
+            raise ValueError("Outage must be ordered and no longer than 365 days")
+        return self
+
+
+class PlanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    requests: list[PlanningItem] = Field(min_length=1, max_length=50)
+    outages: list[EquipmentOutage] = Field(default_factory=list, max_length=100)
+    brewing_weekdays: set[int] = Field(default_factory=lambda: set(range(7)), min_length=1, max_length=7)
+    cleaning_days: int = Field(default=0, ge=0, le=30)
+
+    @model_validator(mode="after")
+    def validate_plan(self):
+        if not self.brewing_weekdays <= set(range(7)):
+            raise ValueError("Brewing weekdays must be between 0 (Monday) and 6 (Sunday)")
+        if len({item.request_id for item in self.requests}) != len(self.requests):
+            raise ValueError("Duplicate request IDs")
+        return self
+
+
+def cleaned_end(end, cleaning_days):
+    return end + timedelta(days=min(cleaning_days, (date.max - end).days))
+
+
+def reserve(occupied, batch, cleaning_days):
+    for _, ident, start, end in reservations(batch):
+        occupied.setdefault(ident, []).append((date.fromisoformat(start),
+                                              cleaned_end(date.fromisoformat(end), cleaning_days)))
+
+
+def existing_reservations(db, cleaning_days=0):
+    occupied = {}
+    for batch in db.execute("SELECT * FROM batches WHERE status NOT IN ('cancelled','completed')"):
+        reserve(occupied, batch, cleaning_days)
+    return occupied
+
+
+def preview_slot(db, request, *, occupied=None, cleaning_days=0, brewing_weekdays=range(7)):
     """Read-only earliest feasible insertion into existing exclusive reservations."""
     beer = db.execute("SELECT * FROM beers WHERE id=? AND active=1", (request.beer_id,)).fetchone()
     if not beer:
@@ -127,23 +178,25 @@ def preview_slot(db, request):
     unavailable = [kind for kind in kinds if not by_kind[kind]]
     if unavailable:
         return {"status": "infeasible", "reason": "insufficient_active_capacity", "equipment_kinds": unavailable}
-    occupied = {}
-    for batch in db.execute("SELECT * FROM batches WHERE status NOT IN ('cancelled','completed')"):
-        for _, ident, start, end in reservations(batch):
-            occupied.setdefault(ident, []).append((date.fromisoformat(start), date.fromisoformat(end)))
+    if occupied is None:
+        occupied = existing_reservations(db, cleaning_days)
     duration = request.fermentation_days + request.conditioning_days
     days = (request.latest_ready_date - request.earliest_brew_date).days - duration
     if days < 0:
         return {"status": "infeasible", "reason": "production_lead_time_exceeds_window"}
     blocked = set()
-    for offset in range(days + 1):
-        brew = request.earliest_brew_date + timedelta(days=offset)
+    allowed_days = [request.earliest_brew_date + timedelta(days=offset) for offset in range(days + 1)
+                    if (request.earliest_brew_date + timedelta(days=offset)).weekday() in brewing_weekdays]
+    if not allowed_days:
+        return {"status":"infeasible","reason":"no_allowed_brewing_day"}
+    for brew in allowed_days:
         transfer = brew + timedelta(days=request.fermentation_days)
         ready = transfer + timedelta(days=request.conditioning_days)
         choices = {}
         for kind, start, end in (("brewhouse", brew, brew), ("fermenter", brew, transfer), ("brite", transfer, ready)):
             for ident in by_kind[kind]:
-                if not any(start <= other_end and other_start <= end for other_start, other_end in occupied.get(ident, ())):
+                if not any(start <= other_end and other_start <= cleaned_end(end, cleaning_days)
+                           for other_start, other_end in occupied.get(ident, ())):
                     choices[kind + "_id"] = ident
                     break
             else:
@@ -157,6 +210,28 @@ def preview_slot(db, request):
             "equipment_kinds": sorted(blocked)}
 
 
+def preview_plan(db, plan):
+    occupied = existing_reservations(db, plan.cleaning_days)
+    existing_conflicts = []
+    for outage in plan.outages:
+        if not db.execute("SELECT id FROM equipment WHERE id=?", (outage.equipment_id,)).fetchone():
+            raise HTTPException(404, "Outage equipment not found")
+        if any(outage.start <= end and start <= outage.end
+               for start,end in occupied.get(outage.equipment_id, ())):
+            existing_conflicts.append(outage.equipment_id)
+    for outage in plan.outages:
+        occupied.setdefault(outage.equipment_id, []).append((outage.start,outage.end))
+    results = []
+    for item in sorted(plan.requests, key=lambda item: (item.priority,item.latest_ready_date,item.request_id)):
+        result = preview_slot(db,item,occupied=occupied,cleaning_days=plan.cleaning_days,
+                              brewing_weekdays=plan.brewing_weekdays)
+        if result["status"] == "feasible":
+            reserve(occupied,result["proposal"],plan.cleaning_days)
+        results.append({"request_id":item.request_id,"priority":item.priority,**result})
+    return {"method":"priority_earliest_feasible_insertion","read_only":True,
+            "existing_outage_conflicts":sorted(set(existing_conflicts)), "results":results}
+
+
 def production_router(database):
     router = APIRouter(prefix="/api/production")
 
@@ -165,6 +240,12 @@ def production_router(database):
         with connection(database) as db:
             db.execute("BEGIN")
             return preview_slot(db, request)
+
+    @router.post("/plan-preview")
+    def plan_preview(plan: PlanRequest):
+        with connection(database) as db:
+            db.execute("BEGIN")
+            return preview_plan(db, plan)
 
     @router.get("/equipment")
     def equipment():

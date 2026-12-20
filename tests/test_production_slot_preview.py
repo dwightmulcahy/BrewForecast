@@ -50,3 +50,37 @@ def test_read_only_slot_preview(tmp_path):
         with connection(path) as db:
             assert db.execute("SELECT count(*) FROM batches").fetchone()[0] == 1
             assert db.execute("SELECT count(*) FROM stock_events").fetchone()[0] == 0
+
+
+def test_rolling_plan_preview_priorities_outages_and_buffers(tmp_path):
+    with TestClient(create_app(tmp_path / "db", credentials=AUTH)) as client:
+        def post(url,data):
+            return client.post(url, auth=AUTH, headers=HEADERS,json=data)
+        assert post("/api/beers",{"name":"IPA","can_enabled":False}).status_code == 201
+        url = "/api/production/plan-preview"
+        first={"request_id":"first","priority":1,"beer_id":1,"earliest_brew_date":"2026-12-01",
+               "latest_ready_date":"2026-12-09","fermentation_days":2,"conditioning_days":2,"draft_ml":300000,"can_ml":0}
+        other={**first,"request_id":"second","priority":2}
+        plan={"requests":[other,first],"cleaning_days":1,"outages":[{"equipment_id":2,"start":"2026-12-01","end":"2026-12-09"}]}
+        assert client.post(url,json=plan,headers=HEADERS).status_code == 401
+        assert client.post(url,json=plan,auth=AUTH).status_code == 403
+        assert post(url,{**plan,"requests":[first,first]}).status_code == 422
+        assert post(url,{**plan,"brewing_weekdays":[7]}).status_code == 422
+        assert post(url,{**plan,"outages":[{"equipment_id":2,"start":"2026-12-02","end":"2026-12-01"}]}).status_code == 422
+        assert post(url,{**plan,"outages":[{"equipment_id":999,"start":"2026-12-02","end":"2026-12-02"}]}).status_code == 404
+        report=post(url,plan).json()
+        assert report["read_only"] is True
+        assert post(url,{**plan,"outages":plan["outages"]*2}).json()["existing_outage_conflicts"] == []
+        assert [r["request_id"] for r in report["results"]]==["first","second"]
+        a,b=[r["proposal"] for r in report["results"]]
+        assert (a["brew_date"],b["brew_date"])==("2026-12-01","2026-12-03")
+        assert a["fermenter_id"]!=2 and b["fermenter_id"]!=2
+        assert post(url,{**plan,"requests":[{**first,"latest_ready_date":"2026-12-05"}],"brewing_weekdays":[0]}).json()["results"][0]["reason"] == "no_allowed_brewing_day"
+        assert post(url,{**plan,"requests":[first,{**other,"latest_ready_date":"2026-12-05"}]}).json()["results"][1]["status"] == "infeasible"
+        assert client.get("/api/production/batches",auth=AUTH).json() == []
+        assert post("/api/production/batches",{**a,"batch_key":"existing"}).status_code == 201
+        overlap={**plan,"outages":[{"equipment_id":a["fermenter_id"],"start":"2026-12-02","end":"2026-12-02"}]}
+        assert post(url,overlap).json()["existing_outage_conflicts"] == [a["fermenter_id"]]
+        assert len(client.get("/api/production/batches",auth=AUTH).json()) == 1
+        with connection(tmp_path / "db") as db:
+            assert db.execute("SELECT count(*) FROM stock_events").fetchone()[0]==0
