@@ -5,6 +5,7 @@ from statistics import NormalDist, stdev
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+from brewforecast.inventory import validate_physical_pool
 
 
 class PolicyPreview(BaseModel):
@@ -17,6 +18,18 @@ class PolicyPreview(BaseModel):
     service_level: float = Field(default=.95, ge=.5, le=.999)
     lead_time_std_days: float = Field(default=0, ge=0, le=365)
     seasonal_multiplier: float = Field(default=1, ge=0, le=5)
+
+
+def read_policies(db):
+    return [PolicyPreview.model_validate_json(row["policy_json"]) for row in db.execute(
+        "SELECT policy_json FROM safety_stock_policies ORDER BY beer_id,stock_type")]
+
+
+def save_policy(db, policy):
+    validate_physical_pool(db, policy.beer_id, policy.stock_type)
+    db.execute("""INSERT INTO safety_stock_policies(beer_id,stock_type,policy_json)
+        VALUES (?,?,?) ON CONFLICT(beer_id,stock_type) DO UPDATE SET policy_json=excluded.policy_json""",
+        (policy.beer_id, policy.stock_type, policy.model_dump_json()))
 
 
 def demand_for(model, as_of, offset):

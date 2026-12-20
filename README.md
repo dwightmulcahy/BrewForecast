@@ -334,6 +334,16 @@ is clearly indicated. This increment previews policies only: it does not
 persist them, reserve stock, account for scheduled receipts in the trigger,
 or alter the existing operational brewing deadline.
 
+Persist a beer's physical-pool advisory policy using authenticated
+`PUT /api/forecast/safety-stock/policies` with the same validated policy
+payload as preview. GET lists saved policies; DELETE
+`/api/forecast/safety-stock/policies/{beer_id}/{stock_type}` clears one policy.
+Configured policies appear as `configured_safety_stock` in forecast rows.
+A shared keg pool has one draft policy, not separate can stock. This migration
+does not modify existing counts or automatically replace the operational
+brewing deadline; scheduled supply and reservation-aware triggers remain
+separate work.
+
 ### Read-only production slot preview
 
 Authenticated POST /api/production/slot-preview (normal write-protection header)

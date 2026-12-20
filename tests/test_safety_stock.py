@@ -71,3 +71,43 @@ def test_authenticated_preview_does_not_mutate_pool(tmp_path):
         with connection(path) as db:
             assert db.execute("SELECT count(*) FROM stock_events").fetchone()[0] == 0
             assert db.execute("SELECT count(*) FROM batches").fetchone()[0] == 0
+
+
+def test_persistent_pool_policies_migrate_and_remain_advisory(tmp_path):
+    from brewforecast.db import initialize, SCHEMA_VERSION
+    path = tmp_path / "db"
+    initialize(path)
+    with connection(path) as db:
+        db.execute("DROP TABLE safety_stock_policies")
+        db.execute("PRAGMA user_version=18")
+        db.execute("INSERT INTO beers(id,name,keg_ml,loss_bps,lead_days,safety_days,can_inventory_mode) VALUES (1,'IPA',19558,0,21,7,'on_demand')")
+    auth = ("admin","test")
+    headers = {"X-BrewForecast-Request":"1"}
+    url = "/api/forecast/safety-stock/policies"
+    with TestClient(create_app(path, credentials=auth)) as client:
+        assert client.get(url).status_code == 401
+        assert client.get(url,auth=auth).json() == []
+        data = policy(fixed_ml=20000).model_dump()
+        assert client.put(url,auth=auth,json=data).status_code == 403
+        assert client.put(url,auth=auth,headers=headers,json={**data,"beer_id":99}).status_code == 404
+        assert client.put(url,auth=auth,headers=headers,json={**data,"stock_type":"can"}).status_code == 422
+        before = client.get("/api/forecasts",auth=auth).json()["forecasts"][0]
+        assert "configured_safety_stock" not in before
+        assert client.put(url,auth=auth,headers=headers,json=data).json() == data
+        updated = {**data,"fixed_ml":30000}
+        assert client.put(url,auth=auth,headers=headers,json=updated).json() == updated
+        assert client.get(url,auth=auth).json() == [updated]
+        after = client.get("/api/forecasts",auth=auth).json()["forecasts"][0]
+        assert after.pop("configured_safety_stock") == {"status":"insufficient_history","policy":"fixed"}
+        assert before == after
+    with TestClient(create_app(path, credentials=auth)) as client:
+        assert client.get(url,auth=auth).json() == [updated]
+        assert client.delete(url+"/1/draft",auth=auth).status_code == 403
+        assert client.delete(url+"/1/draft",auth=auth,headers=headers).json() == {"removed":True}
+        assert client.delete(url+"/1/draft",auth=auth,headers=headers).json() == {"removed":True}
+        assert client.get(url,auth=auth).json() == []
+    with connection(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert db.execute("SELECT name FROM beers").fetchone()[0] == "IPA"
+        assert db.execute("SELECT count(*) FROM stock_events").fetchone()[0] == 0
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []

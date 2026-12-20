@@ -6,6 +6,7 @@ import json
 import math
 import os
 from statistics import mean
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException
@@ -319,6 +320,7 @@ def forecasts(db, *, now=None, tz=None, include_backtests=False):
     monthly_rows = eligible_monthly_rows(db, now=now)
     beers = {r["id"]: dict(r) for r in db.execute("SELECT * FROM beers WHERE active=1")}
     result = []
+    policies = {(p.beer_id,p.stock_type): p for p in safety_stock.read_policies(db)}
     watermark = snapshot["receipt_watermark"]
     try:
         stale = not watermark or now - datetime.fromisoformat(timestamp(watermark)) > timedelta(hours=24)
@@ -409,6 +411,8 @@ def forecasts(db, *, now=None, tz=None, include_backtests=False):
                     lead, beer["safety_days"], today, row["scheduled_receipts"])
         row["historical_demand"] = [{"date": day.isoformat(), "volume_ml": round(volume, 2)}
                                     for day, volume in zip(dates, values)]
+        if policy := policies.get((beer["id"], stock_type)):
+            row["configured_safety_stock"] = safety_stock.preview(row, lead, today, policy)
         row["depletion_trajectory"] = depletion_trajectory(state["volume_ml"], model, today)
         row["conditional_trajectory"] = depletion_trajectory(state["volume_ml"], model, today, row["scheduled_receipts"])
         result.append(row)
@@ -446,6 +450,24 @@ def forecast_router(database):
         with connection(database) as db:
             db.execute("BEGIN")
             return forecasts(db)
+
+    @router.get("/forecast/safety-stock/policies")
+    def list_safety_stock_policies():
+        with connection(database) as db:
+            return safety_stock.read_policies(db)
+
+    @router.put("/forecast/safety-stock/policies")
+    def save_safety_stock_policy(policy: safety_stock.PolicyPreview):
+        with connection(database) as db:
+            db.execute("BEGIN IMMEDIATE")
+            safety_stock.save_policy(db, policy)
+            return policy
+
+    @router.delete("/forecast/safety-stock/policies/{beer_id}/{stock_type}")
+    def delete_safety_stock_policy(beer_id: int, stock_type: Literal["draft","can"]):
+        with connection(database) as db:
+            db.execute("DELETE FROM safety_stock_policies WHERE beer_id=? AND stock_type=?", (beer_id,stock_type))
+            return {"removed": True}
 
     @router.post("/forecast/safety-stock/preview")
     def preview_safety_stock(policy: safety_stock.PolicyPreview):
