@@ -67,7 +67,7 @@ def create_app(database=None, *, public=None, credentials=None):
     async def security(request: Request, call_next):
         configured = request.app.state.credentials
         header = request.headers.get("Authorization", "")
-        if request.url.path == wholesale.PATH:
+        if request.url.path in (wholesale.PATH, wholesale.V2_PATH):
             denied = not wholesale.permitted(header)
         else:
             denied = request.url.path != "/health" and configured and not authorized(header, *configured)
@@ -120,6 +120,10 @@ def create_app(database=None, *, public=None, credentials=None):
     @app.post(wholesale.PATH)
     def wholesale_projection(snapshot: wholesale.Snapshot):
         return wholesale.project(database, snapshot)
+
+    @app.post(wholesale.V2_PATH)
+    def wholesale_projection_v2(snapshot: wholesale.SnapshotV2):
+        return wholesale.project_v2(database, snapshot)
 
     @app.get("/health")
     def health():
