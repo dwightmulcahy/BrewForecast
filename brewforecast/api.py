@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from brewforecast.auth import authorized
-from brewforecast import wholesale
+from brewforecast import wholesale, reservations
 from brewforecast.catalog import catalog_router
 from brewforecast.db import initialize, ready, SCHEMA_VERSION, connection
 from brewforecast.import_diagnostics import receipt_history
@@ -67,7 +67,8 @@ def create_app(database=None, *, public=None, credentials=None):
     async def security(request: Request, call_next):
         configured = request.app.state.credentials
         header = request.headers.get("Authorization", "")
-        if request.url.path in (wholesale.PATH, wholesale.V2_PATH):
+        if request.url.path in (wholesale.PATH, wholesale.V2_PATH, reservations.PATH,
+                                reservations.PATH + "/preview", reservations.PATH + "/transition"):
             denied = not wholesale.permitted(header)
         else:
             denied = request.url.path != "/health" and configured and not authorized(header, *configured)
@@ -124,6 +125,18 @@ def create_app(database=None, *, public=None, credentials=None):
     @app.post(wholesale.V2_PATH)
     def wholesale_projection_v2(snapshot: wholesale.SnapshotV2):
         return wholesale.project_v2(database, snapshot)
+
+    @app.post(reservations.PATH)
+    def reserve_wholesale(request: reservations.ReservationRequest):
+        return reservations.reserve(database, request)
+
+    @app.post(reservations.PATH + "/preview")
+    def preview_reservations(snapshot: wholesale.SnapshotV2):
+        return reservations.preview(database, snapshot)
+
+    @app.post(reservations.PATH + "/transition")
+    def transition_reservation(change: reservations.ReservationChange):
+        return reservations.transition(database, change)
 
     @app.get("/health")
     def health():
