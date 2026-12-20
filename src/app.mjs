@@ -805,6 +805,64 @@ async function beers() {
   })];
 }
 
+function servingHistoryEditor(variantId, baseline) {
+  const base='pos/mappings/'+encodeURIComponent(variantId);
+  const content=el('div',{});
+  const feedback=el('p',{role:'status'});
+  const loadButton=el('button',{type:'button',textContent:'Load / refresh serving history'});
+  async function load() {
+    loadButton.disabled=true;
+    feedback.textContent='Loading serving history…';
+    try {
+      const [entries,audit]=await Promise.all([api(base+'/serving-history'),api(base+'/serving-audit')]);
+      const confirmField=()=>field('Confirm historical volume recalculation','confirm','checkbox',false);
+      const reasonField=()=>field('Reason (at least 10 characters)','reason');
+      const confirmed=f=>{
+        if(!f.confirm.checked) throw new Error('Confirm historical volume recalculation first.');
+        if(f.reason.value.trim().length<10) throw new Error('Enter a reason of at least 10 characters.');
+        return {reason:f.reason.value.trim(),confirm_historical_recalculation:true};
+      };
+      const replacement=f=>{
+        const volume=Number(f.serving_ml.value);
+        if(!Number.isSafeInteger(volume)||volume<1||volume>10000000) throw new Error('Enter a positive whole serving volume in mL (maximum 10000000).');
+        return {effective_date:f.effective_date.value,serving_ml:volume};
+      };
+      const dateField=value=>field('Effective local date','effective_date','date',value);
+      const volumeField=value=>field('Dated serving volume (mL)','serving_ml','number',value);
+      const options={feedback,afterSave:async()=>{if(!await load())throw new Error('Change saved, but refreshing history failed. Reload before editing again.');}};
+      const add=form('Add dated serving change',[dateField(''),volumeField(baseline),reasonField(),confirmField()],
+        'Add serving change',f=>api(base+'/serving-history','POST',{...confirmed(f),...replacement(f)}),options);
+      const editors=entries.map(entry=>{
+        const correctionPath=base+'/serving-history/'+entry.effective_date+'/correct';
+        const payload=f=>({...confirmed(f),expected_recorded_at:entry.recorded_at});
+        return el('details',{className:'editor'},text('summary',entry.effective_date+' · '+entry.serving_ml+' mL'),
+          text('p',entry.reason),
+          form('Correct dated change',[dateField(entry.effective_date),volumeField(entry.serving_ml),reasonField(),confirmField()],
+            'Save dated correction',f=>api(correctionPath,'POST',{...payload(f),replacement:replacement(f)}),options),
+          form('Reverse dated change',[reasonField(),confirmField()],'Reverse serving change',
+            f=>api(correctionPath,'POST',{...payload(f),replacement:null}),options));
+      });
+      const describe=entry=>entry?entry.effective_date+' · '+entry.serving_ml+' mL':'Removed';
+      content.replaceChildren(add,text('h3','Effective serving changes'),...editors,
+        ...(!entries.length?[text('p','No dated changes. The base mapping applies to all receipts.')]:[]),
+        detailTable('Correction and reversal audit',['Recorded','Previous','Replacement','Reason'],
+          audit.map(row=>[formatTimestamp(row.changed_at),describe(row.old_entry),describe(row.new_entry),row.reason])));
+      feedback.textContent='Serving history loaded.';
+      return true;
+    } catch(error) {
+      content.replaceChildren();
+      feedback.textContent=error.message;
+      return false;
+    } finally {
+      loadButton.disabled=false;
+    }
+  }
+  loadButton.addEventListener('click',load);
+  return el('details',{className:'editor'},text('summary','Dated serving history'),
+    text('p','Before the first dated change, the base mapping applies. Each change applies from midnight in Costa Rica. Add a confirmed date rather than guessing. Corrections and reversals recalculate historical receipt volumes; reconcile physical inventory afterward.'),
+    loadButton,feedback,content);
+}
+
 async function mappings() {
   const [items, beers] = await Promise.all([api('pos/variants'),api('beers')]);
   const choices = [['','Select beer'],...beers.map(b=>[b.id,b.name])];
@@ -824,7 +882,7 @@ async function mappings() {
           const replacement = f.channel.value==='ignored'?{channel:'ignored'}:{beer_id:Number(f.beer_id.value),channel:f.channel.value,serving_ml:Number(f.serving_ml.value)};
           return api('pos/mappings/'+encodeURIComponent(v.variant_id)+'/correct','POST',{expected:old,replacement,reason:f.reason.value,confirm_historical_recalculation:true});
         });
-        return el('details',{className:'editor'},text('summary',label || v.variant_id),text('p',old.channel==='ignored'?'Not a beer · Excluded from forecasts':old.channel+' · '+old.serving_ml+' mL · '+(beers.find(b=>b.id===old.beer_id)?.name ?? 'Unknown beer')),text('p','Warning: changes apply retroactively. Reconcile physical inventory after correction.'),correction);
+        return el('details',{className:'editor'},text('summary',label || v.variant_id),text('p',old.channel==='ignored'?'Not a beer · Excluded from forecasts':old.channel+' · '+old.serving_ml+' mL · '+(beers.find(b=>b.id===old.beer_id)?.name ?? 'Unknown beer')),text('p','Warning: changes apply retroactively. Reconcile physical inventory after correction.'),correction,...(old.channel==='ignored'?[]:[servingHistoryEditor(v.variant_id,old.serving_ml)]));
       }
       const exclude = form('Exclude non-beer item', [], 'Not a beer', () => api('pos/mappings/'+encodeURIComponent(v.variant_id),'PUT',{channel:'ignored'}));
       return el('section', {className:'mapping-item'}, form(label || v.variant_id,[field('Beer','beer_id','select','',choices),field('Channel','channel','select','draft',[...stockChoices,['distribution','Distribution'],['ignored','Not a beer / exclude from forecasts']]),field('Serving volume (mL)','serving_ml','number',473)],'Save mapping',f=>api('pos/mappings/'+encodeURIComponent(v.variant_id),'PUT',f.channel.value==='ignored'?{channel:'ignored'}:{beer_id:Number(f.beer_id.value),channel:f.channel.value,serving_ml:Number(f.serving_ml.value)})), exclude);
