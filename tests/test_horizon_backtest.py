@@ -67,3 +67,25 @@ def test_long_receipt_free_periods_not_counted_as_zero():
     assert [day.day for day, _ in kept] == list(range(1,5)) + list(range(13,26))
     diagnostics["trailing_receipt_free_days"] = 3
     assert len(exclude_receipt_gaps(days, diagnostics, date(2026,2,5))) == 27
+
+
+def test_empirical_scenarios_thresholds_coverage_and_missing_stock():
+    from brewforecast.horizon_backtest import empirical_uncertainty
+    windows = [{"predictions_ml": {"recent_daily_rate": 700}, "actual_ml": 700 + error}
+               for error in range(-500, 501, 100)]
+    result = empirical_uncertainty(windows, [100] * 90, 7, 700)
+    assert result["status"] == "qualified_empirical"
+    assert result["scenarios"] == {"p10_ml": 300, "p50_ml": 700, "p90_ml": 1100}
+    assert result["stock_pressure_pct"] == pytest.approx(600 / 11)
+    assert result["coverage_windows"] == 1
+    # The final +500 residual was not used to determine its own interval.
+    assert result["observed_interval_coverage_pct"] == 0
+    assert empirical_uncertainty(windows, [100] * 90, 7, None)["stock_pressure_pct"] is None
+    assert empirical_uncertainty(windows, [100] * 13, 7, 700)["scenarios"] is None
+    assert empirical_uncertainty(windows[:9], [100] * 90, 7, 700)["scenarios"] is None
+    # Demand is clipped at zero. Empty stock plus zero demand isn't a shortage.
+    zero = [{"predictions_ml": {"recent_daily_rate": 700}, "actual_ml": 0}] * 10
+    clipped = empirical_uncertainty(zero, [1] * 90, 7, 0)
+    assert clipped["scenarios"] == {"p10_ml": 0, "p50_ml": 0, "p90_ml": 0}
+    assert clipped["stock_pressure_pct"] == 0
+    assert empirical_uncertainty(windows, [100] * 90, 7, 99999)["stock_pressure_pct"] == 0

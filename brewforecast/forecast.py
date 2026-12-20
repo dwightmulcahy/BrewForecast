@@ -375,7 +375,7 @@ def forecasts(db, *, now=None, tz=None, include_backtests=False):
                "excluded_stockout_days": excluded, "history_quality": "partial",
                "forecast": model, "channel_forecasts": channel_models, "status": "insufficient_history"}
         if include_backtests:
-            row["horizon_backtests"] = evaluate_horizons(exclude_receipt_gaps(annual_history, history, today), today)
+            row["horizon_backtests"] = evaluate_horizons(exclude_receipt_gaps(annual_history, history, today), today, state["volume_ml"])
         if model:
             if model["month_weekday_profile_ml"] is not None:
                 row.update(project_profile(state["volume_ml"], model, lead, beer["safety_days"], today))
