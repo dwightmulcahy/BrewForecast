@@ -84,3 +84,39 @@ def test_rolling_plan_preview_priorities_outages_and_buffers(tmp_path):
         assert len(client.get("/api/production/batches",auth=AUTH).json()) == 1
         with connection(tmp_path / "db") as db:
             assert db.execute("SELECT count(*) FROM stock_events").fetchone()[0]==0
+
+
+def test_isolated_scenario_comparison(tmp_path):
+    path = tmp_path / "db"
+    with TestClient(create_app(path, credentials=AUTH)) as client:
+        def post(url, data):
+            return client.post(url, auth=AUTH, headers=HEADERS, json=data)
+        assert post("/api/beers", {"name":"IPA","can_enabled":False}).status_code == 201
+        item = {"request_id":"batch","priority":1,"beer_id":1,"earliest_brew_date":"2026-12-01",
+                "latest_ready_date":"2026-12-05","fermentation_days":2,"conditioning_days":2,
+                "draft_ml":300000,"can_ml":0}
+        baseline = {"requests":[item]}
+        outage = {"requests":[item], "outages":[{"equipment_id":1,"start":"2026-12-01","end":"2026-12-05"}]}
+        increased = {"requests":[item,{**item,"request_id":"extra","latest_ready_date":"2026-12-12"}]}
+        alternatives = [{"name":"Outage","plan":outage},{"name":"Growth","plan":increased}]
+        payload = {"baseline":baseline,"alternatives":alternatives}
+        url = "/api/production/scenario-comparison"
+        assert client.post(url,json=payload,headers=HEADERS).status_code == 401
+        assert client.post(url,json=payload,auth=AUTH).status_code == 403
+        assert post(url,{**payload,"alternatives":[alternatives[0],{**alternatives[1],"name":" outage "}]}).status_code == 422
+        assert post(url,{**payload,"alternatives":[{**alternatives[0],"name":"baseline"}]}).status_code == 422
+        assert post(url,{**payload,"alternatives":[{**alternatives[0],"name":" "}]}).status_code == 422
+        report = post(url,payload).json()
+        assert report["read_only"]
+        assert report["baseline"]["scheduled_ml"] == 300000
+        blocked,growth = report["alternatives"]
+        assert blocked["scheduled_ml"] == 0
+        assert blocked["delta_scheduled_ml"] == -300000
+        assert blocked["delta_unscheduled_ml"] == 300000
+        assert blocked["bottleneck_request_counts"] == {"brewhouse":1}
+        assert growth["delta_scheduled_ml"] == 300000
+        assert growth["delta_unscheduled_ml"] == 0
+        assert post(url,{**payload,"alternatives":alternatives[::-1]}).json()["alternatives"] == [growth,blocked]
+        with connection(path) as db:
+            assert db.execute("SELECT count(*) FROM batches").fetchone()[0] == 0
+            assert db.execute("SELECT count(*) FROM stock_events").fetchone()[0] == 0

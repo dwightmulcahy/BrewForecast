@@ -232,6 +232,49 @@ def preview_plan(db, plan):
             "existing_outage_conflicts":sorted(set(existing_conflicts)), "results":results}
 
 
+class NamedScenario(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=100)
+    plan: PlanRequest
+
+
+class ScenarioComparison(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    baseline: PlanRequest
+    alternatives: list[NamedScenario] = Field(min_length=1, max_length=3)
+
+    @model_validator(mode="after")
+    def unique_names(self):
+        names = {scenario.name.strip().casefold() for scenario in self.alternatives}
+        if "" in names or "baseline" in names or len(names) != len(self.alternatives):
+            raise ValueError("Scenario names must be distinct and cannot be baseline")
+        return self
+
+
+def scenario_summary(db, plan):
+    result = preview_plan(db, plan)
+    requested = sum(item.draft_ml + item.can_ml for item in plan.requests)
+    scheduled = sum(row["proposal"]["draft_ml"] + row["proposal"]["can_ml"]
+                    for row in result["results"] if row["status"] == "feasible")
+    bottlenecks = {}
+    for row in result["results"]:
+        for kind in row.get("equipment_kinds", ()):
+            bottlenecks[kind] = bottlenecks.get(kind, 0) + 1
+    return {**result, "requested_ml": requested, "scheduled_ml": scheduled,
+            "unscheduled_ml": requested - scheduled, "bottleneck_request_counts": bottlenecks}
+
+
+def compare_scenarios(db, comparison):
+    baseline = scenario_summary(db, comparison.baseline)
+    alternatives = []
+    for alternative in comparison.alternatives:
+        report = scenario_summary(db, alternative.plan)
+        alternatives.append({"name": alternative.name, **report,
+                             "delta_scheduled_ml": report["scheduled_ml"] - baseline["scheduled_ml"],
+                             "delta_unscheduled_ml": report["unscheduled_ml"] - baseline["unscheduled_ml"]})
+    return {"read_only": True, "baseline": baseline, "alternatives": alternatives}
+
+
 def production_router(database):
     router = APIRouter(prefix="/api/production")
 
@@ -246,6 +289,12 @@ def production_router(database):
         with connection(database) as db:
             db.execute("BEGIN")
             return preview_plan(db, plan)
+
+    @router.post("/scenario-comparison")
+    def scenario_comparison(comparison: ScenarioComparison):
+        with connection(database) as db:
+            db.execute("BEGIN")
+            return compare_scenarios(db, comparison)
 
     @router.get("/equipment")
     def equipment():
