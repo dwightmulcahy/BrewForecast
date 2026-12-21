@@ -160,7 +160,7 @@ def existing_reservations(db, cleaning_days=0):
     return occupied
 
 
-def preview_slot(db, request, *, occupied=None, cleaning_days=0, brewing_weekdays=range(7)):
+def preview_slot(db, request, *, occupied=None, cleaning_days=0, brewing_weekdays=range(7), hypothetical=()):
     """Read-only earliest feasible insertion into existing exclusive reservations."""
     beer = db.execute("SELECT * FROM beers WHERE id=? AND active=1", (request.beer_id,)).fetchone()
     if not beer:
@@ -173,6 +173,7 @@ def preview_slot(db, request, *, occupied=None, cleaning_days=0, brewing_weekday
     total = request.draft_ml + request.can_ml
     equipment = [dict(row) for row in db.execute(
         "SELECT * FROM equipment WHERE active=1 AND capacity_ml>=? ORDER BY capacity_ml,id", (total,))]
+    equipment.extend(item for item in hypothetical if item["capacity_ml"] >= total)
     kinds = ("brewhouse", "fermenter", "brite")
     by_kind = {kind: [item["id"] for item in equipment if item["kind"] == kind] for kind in kinds}
     unavailable = [kind for kind in kinds if not by_kind[kind]]
@@ -275,6 +276,78 @@ def compare_scenarios(db, comparison):
     return {"read_only": True, "baseline": baseline, "alternatives": alternatives}
 
 
+class CapacityAddition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["brewhouse", "fermenter", "brite"]
+    capacity_ml: int = Field(gt=0, le=100000000)
+
+
+class CapacityRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    slot: SlotRequest
+    additions: list[CapacityAddition] = Field(default_factory=list, max_length=10)
+    outages: list[EquipmentOutage] = Field(default_factory=list, max_length=100)
+    brewing_weekdays: set[int] = Field(default_factory=lambda: set(range(7)), min_length=1, max_length=7)
+    cleaning_days: int = Field(default=0, ge=0, le=30)
+
+    @model_validator(mode="after")
+    def validate_weekdays(self):
+        if not self.brewing_weekdays <= set(range(7)):
+            raise ValueError("Brewing weekdays must be between 0 and 6")
+        return self
+
+
+def capacity_benchmark(db, request, hypothetical):
+    slot = request.slot
+    volume = slot.draft_ml + slot.can_ml
+    days = (slot.latest_ready_date - slot.earliest_brew_date).days + 1
+    equipment = [dict(row) for row in db.execute(
+        "SELECT * FROM equipment WHERE active=1 AND capacity_ml>=?", (volume,))]
+    equipment.extend(item for item in hypothetical if item["capacity_ml"] >= volume)
+    stage_days = {"brewhouse":1, "fermenter":slot.fermentation_days+1,
+                  "brite":slot.conditioning_days+1}
+    bounds = {}
+    for kind, duration in stage_days.items():
+        # Relax weekday, cleanup, sequencing and existing reservation limits
+        # for a defensible theoretical upper bound, never a production target.
+        count = sum(item["kind"] == kind for item in equipment)
+        bounds[kind] = count * (days // duration)
+    theoretical = min(bounds.values())
+    occupied = existing_reservations(db, request.cleaning_days)
+    for outage in request.outages:
+        if not db.execute("SELECT id FROM equipment WHERE id=?", (outage.equipment_id,)).fetchone():
+            raise HTTPException(404, "Outage equipment not found")
+        occupied.setdefault(outage.equipment_id, []).append((outage.start,outage.end))
+    proposals = []
+    while True:
+        result = preview_slot(db, slot, occupied=occupied, cleaning_days=request.cleaning_days,
+                              brewing_weekdays=request.brewing_weekdays, hypothetical=hypothetical)
+        if result["status"] != "feasible":
+            break
+        if len(proposals) >= 100:
+            break
+        proposals.append(result["proposal"])
+        reserve(occupied, result["proposal"], request.cleaning_days)
+    capped = result["status"] == "feasible"
+    return {"theoretical_upper_batches":theoretical,
+            "theoretical_upper_ml":theoretical*volume,
+            "equipment_upper_batches":bounds,
+            "theoretical_bottlenecks":[kind for kind,bound in bounds.items() if bound==theoretical],
+            "feasible_batches":len(proposals), "feasible_ml":len(proposals)*volume,
+            "proposals":proposals, "search_capped":capped,
+            "limiting_result":{"status":"search_capped"} if capped else result}
+
+
+def compare_capacity(db, request):
+    baseline = capacity_benchmark(db, request, ())
+    additions = [{"id":-index, **item.model_dump()} for index,item in enumerate(request.additions,1)]
+    expanded = capacity_benchmark(db, request, additions)
+    return {"read_only":True,"method":"fixed_recipe_greedy_feasible_vs_relaxed_upper_bound",
+            "baseline":baseline,"expanded":expanded,"hypothetical_equipment":additions,
+            "delta_feasible_ml":expanded["feasible_ml"]-baseline["feasible_ml"],
+            "delta_theoretical_upper_ml":expanded["theoretical_upper_ml"]-baseline["theoretical_upper_ml"]}
+
+
 def production_router(database):
     router = APIRouter(prefix="/api/production")
 
@@ -295,6 +368,12 @@ def production_router(database):
         with connection(database) as db:
             db.execute("BEGIN")
             return compare_scenarios(db, comparison)
+
+    @router.post("/capacity-benchmark")
+    def benchmark_capacity(request: CapacityRequest):
+        with connection(database) as db:
+            db.execute("BEGIN")
+            return compare_capacity(db, request)
 
     @router.get("/equipment")
     def equipment():
