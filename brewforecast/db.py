@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import sqlite3
 
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 
 
 @contextmanager
@@ -229,6 +229,14 @@ def initialize(path):
                 PRIMARY KEY(beer_id, stock_type)
             )""")
             db.execute("PRAGMA user_version = 19")
+
+        if version < 20:
+            db.execute("""CREATE TABLE IF NOT EXISTS wholesale_reservations (
+                event_id TEXT PRIMARY KEY, original_json TEXT NOT NULL,
+                event_json TEXT NOT NULL, created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )""")
+            db.execute("PRAGMA user_version = 20")
 
 
 def ready(path):

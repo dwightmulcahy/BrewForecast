@@ -177,65 +177,69 @@ def stock_fresh(inventory, now):
 def project_v2(database, snapshot, *, now=None):
     """Conservative snapshot ATP, not stored reservations or guaranteed delivery."""
     now = now or datetime.now(timezone.utc)
+    with connection(database) as db:
+        db.execute("BEGIN")
+        return project_v2_snapshot(db, snapshot, now)
+
+
+def project_v2_snapshot(db, snapshot, now):
     unique = {}
     for event in snapshot.events:
         if unique.setdefault(event.event_id,event) != event:
             raise HTTPException(409,"Conflicting demand identity")
-    with connection(database) as db:
-        db.execute("BEGIN")
-        inventory = inventory_snapshot(db)
-        fresh = stock_fresh(inventory,now)
-        variants = {r["variant_id"]:r for r in db.execute("""SELECT m.*,b.can_inventory_mode,b.draft_enabled,
-            b.can_enabled,b.loss_bps,b.can_loss_bps FROM product_mappings m JOIN beers b ON m.beer_id=b.id
-            WHERE m.channel!='ignored' AND b.active=1""")}
-        history = serving_history(db)
-        claimed = defaultdict(int)
-        for event in unique.values():
-            if event.receipt and event.state != "cancelled":
-                claimed[(event.receipt,event.variant_id)] += event.quantity
-        matched = {key:strict_receipt_quantity(db,*key) >= quantity for key,quantity in claimed.items()}
-        rows = []
-        commitments = defaultdict(int)
-        for event in unique.values():
-            mapping = variants.get(event.variant_id)
-            if not mapping:
-                raise HTTPException(422,"Active mapped variant required")
-            channel = {"draft":"draft","can":"can","sixtel":"distribution"}[event.package]
-            if mapping["channel"] != channel:
-                raise HTTPException(422,"Package does not match the POS variant channel")
-            if not (mapping["can_enabled"] if channel == "can" else mapping["draft_enabled"]):
-                raise HTTPException(422,"Requested package is disabled")
-            shared = mapping["can_inventory_mode"] == "on_demand"
-            pool = "can" if channel == "can" and not shared else "draft"
-            delivery = datetime.combine(date.fromisoformat(event.delivery_date),time.min,BREWERY_TZ)
-            commercial = serving_ml(mapping,history,delivery) * event.quantity
-            loss = mapping["can_loss_bps"] if shared and channel == "can" else mapping["loss_bps"] if shared and channel == "draft" else 0
-            physical = int((Decimal(commercial)*10000/(10000-loss)).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
-            state = event.state
-            pos_matched = matched.get((event.receipt,event.variant_id),False) and state != "cancelled"
-            if pos_matched:
-                state = "fulfilled"
-            elif state == "reserved" and datetime.fromisoformat(timestamp(event.expires_at)) <= now:
-                state = "expired"
-            committed = physical if state in ("committed","reserved") else 0
-            commitments[(mapping["beer_id"],pool)] += committed
-            rows.append({"event_id":event.event_id,"beer_id":mapping["beer_id"],"stock_type":pool,
-                         "delivery_date":event.delivery_date,"state":state,"pos_matched":pos_matched,
-                         "commercial_ml":commercial,"physical_ml":physical,"committed_ml":committed,
-                         "anticipated_ml":physical*event.probability_pct/100 if state=="potential" else 0,
-                         "reconciliation_required": bool(event.receipt and not pos_matched and state!="cancelled")
-                                                    or state=="fulfilled" and not pos_matched})
-        active_beers = {row[0] for row in db.execute("SELECT id FROM beers WHERE active=1")}
-        stocks = []
-        for stock in inventory["stocks"]:
-            if stock["beer_id"] not in active_beers or not stock["physical_pool"]:
-                continue
-            committed = commitments[(stock["beer_id"],stock["stock_type"])]
-            physical = stock["volume_ml"]
-            stocks.append({"beer_id":stock["beer_id"],"stock_type":stock["stock_type"],
-                           "physical_ml":physical,"committed_ml":committed,
-                           "available_to_promise_ml":max(0,physical-committed) if fresh and physical is not None else None})
-        return {"version":2,"generated_at":now.isoformat(),"receipt_watermark":inventory["receipt_watermark"],
-                "fresh":fresh,"reservation_mode":"caller_snapshot_only","demand":rows,"stocks":stocks,
-                "schedule":[dict(r) for r in db.execute("SELECT beer_id,ready_date,draft_ml,can_ml,status FROM batches "
-                           "WHERE status NOT IN ('completed','cancelled') ORDER BY ready_date,id")]}
+    inventory = inventory_snapshot(db)
+    fresh = stock_fresh(inventory,now)
+    variants = {r["variant_id"]:r for r in db.execute("""SELECT m.*,b.can_inventory_mode,b.draft_enabled,
+        b.can_enabled,b.loss_bps,b.can_loss_bps FROM product_mappings m JOIN beers b ON m.beer_id=b.id
+        WHERE m.channel!='ignored' AND b.active=1""")}
+    history = serving_history(db)
+    claimed = defaultdict(int)
+    for event in unique.values():
+        if event.receipt and event.state != "cancelled":
+            claimed[(event.receipt,event.variant_id)] += event.quantity
+    matched = {key:strict_receipt_quantity(db,*key) >= quantity for key,quantity in claimed.items()}
+    rows = []
+    commitments = defaultdict(int)
+    for event in unique.values():
+        mapping = variants.get(event.variant_id)
+        if not mapping:
+            raise HTTPException(422,"Active mapped variant required")
+        channel = {"draft":"draft","can":"can","sixtel":"distribution"}[event.package]
+        if mapping["channel"] != channel:
+            raise HTTPException(422,"Package does not match the POS variant channel")
+        if not (mapping["can_enabled"] if channel == "can" else mapping["draft_enabled"]):
+            raise HTTPException(422,"Requested package is disabled")
+        shared = mapping["can_inventory_mode"] == "on_demand"
+        pool = "can" if channel == "can" and not shared else "draft"
+        delivery = datetime.combine(date.fromisoformat(event.delivery_date),time.min,BREWERY_TZ)
+        commercial = serving_ml(mapping,history,delivery) * event.quantity
+        loss = mapping["can_loss_bps"] if shared and channel == "can" else mapping["loss_bps"] if shared and channel == "draft" else 0
+        physical = int((Decimal(commercial)*10000/(10000-loss)).quantize(Decimal("1"),rounding=ROUND_HALF_UP))
+        state = event.state
+        pos_matched = matched.get((event.receipt,event.variant_id),False) and state != "cancelled"
+        if pos_matched:
+            state = "fulfilled"
+        elif state == "reserved" and datetime.fromisoformat(timestamp(event.expires_at)) <= now:
+            state = "expired"
+        committed = physical if state in ("committed","reserved") else 0
+        commitments[(mapping["beer_id"],pool)] += committed
+        rows.append({"event_id":event.event_id,"beer_id":mapping["beer_id"],"stock_type":pool,
+                     "delivery_date":event.delivery_date,"state":state,"pos_matched":pos_matched,
+                     "commercial_ml":commercial,"physical_ml":physical,"committed_ml":committed,
+                     "anticipated_ml":physical*event.probability_pct/100 if state=="potential" else 0,
+                     "reconciliation_required": bool(event.receipt and not pos_matched and state!="cancelled")
+                                                or state=="fulfilled" and not pos_matched})
+    active_beers = {row[0] for row in db.execute("SELECT id FROM beers WHERE active=1")}
+    stocks = []
+    for stock in inventory["stocks"]:
+        if stock["beer_id"] not in active_beers or not stock["physical_pool"]:
+            continue
+        committed = commitments[(stock["beer_id"],stock["stock_type"])]
+        physical = stock["volume_ml"]
+        stocks.append({"beer_id":stock["beer_id"],"stock_type":stock["stock_type"],
+                       "physical_ml":physical,"committed_ml":committed,
+                       "available_to_promise_ml":max(0,physical-committed) if fresh and physical is not None else None})
+    return {"version":2,"generated_at":now.isoformat(),"receipt_watermark":inventory["receipt_watermark"],
+            "fresh":fresh,"reservation_mode":"caller_snapshot_only","demand":rows,"stocks":stocks,
+            "schedule":[dict(r) for r in db.execute("SELECT beer_id,ready_date,draft_ml,can_ml,status FROM batches "
+                       "WHERE status NOT IN ('completed','cancelled') ORDER BY ready_date,id")]}
