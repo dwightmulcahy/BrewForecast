@@ -7,13 +7,14 @@ import time
 from brewforecast.logging_config import configure_logging, event
 
 from brewforecast.db import initialize
+from brewforecast.secrets import read_secret
 from brewforecast.loyverse import LoyverseClient, LoyverseError
 from brewforecast.sync import synchronize
 
 
 def main():
     database = os.environ.get("BREWFORECAST_DB", "data/brewforecast.sqlite3")
-    token = os.environ.get("LOYVERSE_API_TOKEN", "")
+    token = read_secret(os.environ, "LOYVERSE_API_TOKEN")
     path = Path(database).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_name(path.name + '.pos-run.lock').open('a') as lock:

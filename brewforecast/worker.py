@@ -9,6 +9,7 @@ import time
 
 from brewforecast.db import initialize
 from brewforecast.runtime_identity import validate_runtime
+from brewforecast.secrets import read_secret, smtp_credentials
 from brewforecast.manual_sync import claim, finish, recover
 from brewforecast.worker_status import WorkerStatus, status_path
 from brewforecast.automatic_backup import run_backup
@@ -27,9 +28,10 @@ def interval(env, key, default):
 
 def run(stop, env=os.environ, clock=time.monotonic, sync_job=sync, email_job=notify, backup_job=run_backup, status=None, database=None):
     jobs = []
-    if env.get("LOYVERSE_API_TOKEN"):
+    if read_secret(env, "LOYVERSE_API_TOKEN"):
         jobs.append(("POS sync", interval(env,"BREWFORECAST_SYNC_SECONDS",900), sync_job))
     if env.get("BREWFORECAST_EMAIL_ENABLED") == "1":
+        smtp_credentials(env)
         jobs.append(("Email alerts", interval(env,"BREWFORECAST_EMAIL_SECONDS",3600), email_job))
     if env.get("BREWFORECAST_BACKUP_ENABLED", "1") == "1":
         jobs.append(("Database backup", interval(env,"BREWFORECAST_BACKUP_SECONDS",86400), lambda: backup_job(env)))

@@ -241,6 +241,42 @@ Restore drill: use a disposable data mount and a verified snapshot, with all ser
 
 Separate mount paths are not proof of separate physical disks or fault domains. Host bind-mount ancestry cannot be fully established from inside a container. Verify on the NAS that the backup directory is not nested under the live data directory, and maintain independent off-NAS copies for device failure or accidental deletion.
 
+### Use mounted credentials instead of plaintext environment variables
+
+Pass an absolute container path through the corresponding `_FILE` setting.
+Mount each file read-only onto the service that needs it.
+
+| Service | Credential file settings |
+| --- | --- |
+| App | `BREWFORECAST_PASSWORD_FILE` (required unless set directly), optional `BREWFORECAST_USERNAME_FILE`, optional `BREWFORECAST_WHOLESALE_TOKEN_FILE` |
+| Worker | Optional `LOYVERSE_API_TOKEN_FILE` (read-only POS sync), optional `SMTP_USERNAME_FILE` and `SMTP_PASSWORD_FILE` (use together when SMTP authentication is needed) |
+
+For example, mount a password file at `/run/secrets/brewforecast_password` on
+the app only, then set `BREWFORECAST_PASSWORD_FILE=/run/secrets/brewforecast_password`.
+Create each host file with restrictive permissions such as `0400`, owned
+by the effective container UID, or `0440` with a deliberately assigned service
+group. On QNAP, set ownership/ACLs on the underlying file rather than relying
+on Compose to remap UID or GID for a bind mount. These settings accept Compose
+secrets or equivalent read-only file bind mounts. Use a regular UTF-8
+file up to 4 KiB with a single nonblank value and optional final LF or CRLF.
+Never store actual credentials in the deployment configuration or repository.
+
+Omit unused `_FILE` settings. A nonempty direct value plus the corresponding
+`_FILE` is an error; existing direct configuration is still supported. When
+separating app and worker credentials, list each service's variables explicitly
+or use separate service environment files. Do not attach the stock shared
+`.env` service file to both services in an isolated stack. App authentication
+and the optional wholesale bearer are read at startup; recreate the app to
+apply a changed file. Recreate the worker during credential rotation too so
+any changes in enabled credentials take effect.
+
+For file-backed, service-specific configuration, run
+`python -m brewforecast.preflight --role app` or
+`python -m brewforecast.preflight --role worker` inside the relevant
+container (use `/opt/venv/bin/python` in the supplied image).
+The default `--role all` supports legacy combined configuration.
+The optional `--network` switch probes only worker integrations when enabled.
+
 ### Optional BrewCRM wholesale contract v1
 
 Set BREWFORECAST_WHOLESALE_TOKEN to a unique high-entropy secret of at least
