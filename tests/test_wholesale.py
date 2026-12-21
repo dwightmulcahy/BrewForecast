@@ -14,12 +14,13 @@ def test_wholesale_snapshot(tmp_path, monkeypatch):
     )
     monkeypatch.delenv("BREWFORECAST_WHOLESALE_TOKEN", raising=False)
     with TestClient(create_app(database, credentials=("user", "password"))) as client:
+        assert client.post(PATH, json={"events": []}, headers=headers).status_code == 401
+
+    monkeypatch.setenv("BREWFORECAST_WHOLESALE_TOKEN", token)
+    with TestClient(create_app(database, credentials=("user", "password"))) as client:
 
         def post(*events):
             return client.post(PATH, json={"events": list(events)}, headers=headers)
-
-        assert post().status_code == 401
-        monkeypatch.setenv("BREWFORECAST_WHOLESALE_TOKEN", token)
         assert client.post(PATH, auth=("user", "password")).status_code == 401
         assert client.get("/api/beers", headers=headers).status_code == 401
         assert (

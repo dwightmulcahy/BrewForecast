@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from brewforecast.db import connection
 from brewforecast.forecast import forecasts
+from brewforecast.secrets import smtp_credentials
 
 
 def alert_lines(report):
@@ -34,6 +35,7 @@ def alert_lines(report):
 
 
 def smtp_sender(lines, env):
+    username, password = smtp_credentials(env)
     host = env["SMTP_HOST"]
     port = int(env.get("SMTP_PORT", "587"))
     mode = env.get("SMTP_TLS", "starttls")
@@ -55,8 +57,8 @@ def smtp_sender(lines, env):
     with session as smtp:
         if mode == "starttls":
             smtp.starttls(context=context)
-        if env.get("SMTP_USERNAME"):
-            smtp.login(env["SMTP_USERNAME"], env["SMTP_PASSWORD"])
+        if username:
+            smtp.login(username, password)
         refused = smtp.send_message(message)
         if refused:
             raise RuntimeError("SMTP refused one or more recipients")

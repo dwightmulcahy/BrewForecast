@@ -27,6 +27,7 @@ from brewforecast.worker_status import read_status
 from brewforecast.worker_health import check as check_worker_health
 from brewforecast.log_api import logs_router
 from brewforecast.runtime_identity import validate_runtime
+from brewforecast.secrets import read_secret
 from brewforecast.manual_sync import enqueue, read_request, THROTTLE_SECONDS
 
 
@@ -42,13 +43,17 @@ def create_app(database=None, *, public=None, credentials=None):
         configure_logging(source="app", database=database)
         configured = credentials
         if configured is None:
-            password = os.environ.get("BREWFORECAST_PASSWORD", "")
+            password = read_secret(os.environ, "BREWFORECAST_PASSWORD")
+            username = read_secret(os.environ, "BREWFORECAST_USERNAME", default="admin")
             if password:
-                configured = (os.environ.get("BREWFORECAST_USERNAME", "admin"), password)
+                configured = (username, password)
         if os.environ.get("BREWFORECAST_REQUIRE_AUTH") == "1" and not configured:
             event("startup_failed", logging.ERROR, error_type="MissingCredentials")
             raise RuntimeError("BrewForecast credentials are required")
         app.state.credentials = configured
+        app.state.wholesale_token = read_secret(
+            os.environ, "BREWFORECAST_WHOLESALE_TOKEN", min_file_length=32
+        )
         try:
             initialize(database)
         except Exception as error:
@@ -69,7 +74,7 @@ def create_app(database=None, *, public=None, credentials=None):
         header = request.headers.get("Authorization", "")
         if request.url.path in (wholesale.PATH, wholesale.V2_PATH, reservations.PATH,
                                 reservations.PATH + "/preview", reservations.PATH + "/transition"):
-            denied = not wholesale.permitted(header)
+            denied = not wholesale.permitted(header, request.app.state.wholesale_token)
         else:
             denied = request.url.path != "/health" and configured and not authorized(header, *configured)
         if denied:

@@ -5,7 +5,6 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import hmac
 import json
-import os
 from typing import Literal
 
 from fastapi import HTTPException
@@ -21,8 +20,7 @@ PATH = "/api/v1/wholesale/projection"
 V2_PATH = "/api/v2/wholesale/projection"
 
 
-def permitted(header):
-    secret = os.environ.get("BREWFORECAST_WHOLESALE_TOKEN", "")
+def permitted(header, secret):
     return len(secret) >= 32 and hmac.compare_digest(
         header.encode(), ("Bearer " + secret).encode()
     )

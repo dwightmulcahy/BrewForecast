@@ -131,11 +131,16 @@ jobs:
           fi
       - name: Start hardened container
         run: |
+          secret_dir="$(mktemp -d)"
+          printf '%s\n' 'ci-only-password' > "$secret_dir/password"
+          chmod 0400 "$secret_dir/password"
+          sudo chown 1000:1000 "$secret_dir/password"
           docker run -d --name app -p ${PORT}:8080 \
             --read-only --tmpfs /tmp --tmpfs /data:uid=1000,gid=1000,mode=0700 \
             --cap-drop ALL --security-opt no-new-privileges:true \
             --pids-limit 200 --memory 256m \
-            -e BREWFORECAST_USERNAME=ci -e BREWFORECAST_PASSWORD=ci-only-password \
+            --mount "type=bind,source=$secret_dir/password,target=/run/secrets/app_password,readonly" \
+            -e BREWFORECAST_USERNAME=ci -e BREWFORECAST_PASSWORD_FILE=/run/secrets/app_password \
             "$IMAGE"
       - name: Verify production timezone and forecast endpoint
         run: |
