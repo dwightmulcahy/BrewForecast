@@ -266,7 +266,7 @@ async function overview() {
   const rows=history.rows.filter(r=>r.month<currentMonth&&['complete','reconciled'].includes(r.status)&&Number.isFinite(r.total_ml)).slice(-12);
   const sales=el('section',{className:'command-panel'},text('h3','Monthly sales trend'),text('p','Complete reported months only; current partial month excluded.'),
     ...(rows.length?[forecastGraph([{label:'Observed monthly volume',points:rows.map(r=>({date:r.month,value:displayVolume(r.total_ml)}))}],volumeSymbol(),Math.max(1,Math.round((Date.parse(rows.at(-1).month)-Date.parse(rows[0].month))/86400000)+1),{monthly:true})]:[text('p','No complete monthly sales history.')]));
-  return [text('h2','Brewery overview'),text('p','As of '+forecast.as_of+' · Costa Rica calendar. Volumes in '+volumeSymbol()+'; sales and physical inventory are independent.'),dashboardSupply(forecast.forecasts,forecast.as_of),kpis,priorities,sales,
+  return [text('h2','Brewery overview'),text('p','As of '+forecast.as_of+' · Costa Rica calendar. Volumes in '+volumeSymbol()+'; sales and physical inventory are independent.'),dashboardSupply(forecast.forecasts,forecast),kpis,priorities,sales,
     el('details',{className:'command-panel',open:true},text('summary','POS synchronization and diagnostics'),
       text('p','Last successful POS sync: '+formatTimestamp(history.last_successful_sync)),
       text('p','POS worker status: '+(sync?(sync.consecutive_failures?'Failures: '+sync.consecutive_failures:'No recorded consecutive failures'):'Unavailable')+' · '+(worker.state||'Unknown')),
@@ -274,25 +274,36 @@ async function overview() {
       text('p',forecast.unmapped_variants.length+' unmapped POS variants · '+forecast.invalid_receipt_count+' invalid receipts'))];
 }
 
-function dashboardSupply(rows, asOf) {
+function provisionalCause(forecast) {
+  const causes=[...(forecast.stale_sales?['stale POS sales']:[]),
+    ...(forecast.unmapped_variants?.length?[forecast.unmapped_variants.length+' unmapped POS variants']:[]),
+    ...(forecast.invalid_receipt_count?[forecast.invalid_receipt_count+' invalid receipts']:[])];
+  return causes.length?causes.join(', '):'incomplete sales or mappings';
+}
+
+function dashboardSupply(rows, forecast) {
   const pools=rows.filter(r=>r.physical_pool!==false);
   const selected=new Set(pools);
   const horizon=field('Supply projection horizon','horizon','select',90,[[30,'30 days'],[60,'60 days'],[90,'90 days'],[180,'180 days']]);
   const output=el('div',{});
+  const cause=provisionalCause(forecast);
   const draw=()=>{
     const days=Number(horizon.querySelector('select').value);
     const active=pools.filter(r=>selected.has(r));
     const known=active.filter(r=>Number.isFinite(r.stock_ml));
-    const series=known.map(r=>{
-      const trajectory=r.provisional?[]:(r.depletion_trajectory??[]);
-      return {label:r.name+' · '+(r.shared_keg_inventory?'Shared keg stock':r.stock_type)+(trajectory.length?'':' (counted stock only)'),
-        colorIndex:pools.indexOf(r),
-        points:trajectory.length?trajectory.slice(0,days).map(p=>({date:p.date,value:displayVolume(p.closing_ml)})):
-          [{date:asOf,value:displayVolume(r.stock_ml)}]};
-    });
-    output.replaceChildren(text('p',active.length+' selected physical pools · '+known.length+' counted'),
-      text('p','Projected daily closing stock without scheduled arrivals. Counted-only points are current inventory, not projections. Unknown stock is not zero.'),
-      ...(series.length?[forecastGraph(series,volumeSymbol(),days,{interactive:true,label:'Selected beer supply projection',calendar:true})]:[text('p','No counted supply available for the selected pools.')]));
+    const projected=known.filter(r=>r.depletion_trajectory?.length);
+    const flat=known.filter(r=>!r.depletion_trajectory?.length);
+    const series=projected.map(r=>({label:r.name+' · '+(r.shared_keg_inventory?'Shared keg stock':r.stock_type)+(r.provisional?' (provisional)':''),
+      colorIndex:pools.indexOf(r),dashed:Boolean(r.provisional),
+      points:r.depletion_trajectory.slice(0,days).map(p=>({date:p.date,value:displayVolume(p.closing_ml)}))}));
+    const reason=r=>(r.forecast?'Projection unavailable':'Insufficient sales history')+(r.provisional?' · provisional: '+cause:'');
+    output.replaceChildren(text('p',active.length+' selected physical pools · '+known.length+' counted · '+projected.length+' projected'),
+      ...(series.length?[text('p','Projected daily closing stock without scheduled arrivals. Dashed lines are provisional ('+cause+'). Unknown stock is not zero.'),
+        forecastGraph(series,volumeSymbol(),days,{interactive:true,label:'Selected beer supply projection',calendar:true})]:[]),
+      ...(flat.length?[text('h4',series.length?'Counted stock without a projection':'No projections available'),
+        el('div',{className:'unprojected-supply'},table(['Beer','Current stock','Why no projection'],
+          flat.map(r=>[r.name+' · '+(r.shared_keg_inventory?'Shared keg stock':r.stock_type),formatVolume(r.stock_ml),reason(r)])))]:[]),
+      ...(known.length?[]:[text('p','No counted supply available for the selected pools.')]));
   };
   const cards=beerCommandCards(pools,null,{selected,onChange:draw});
   horizon.addEventListener('change',draw);draw();

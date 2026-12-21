@@ -44,12 +44,12 @@ test('command center selects physical stock pools and preserves unknown data',as
   await projected.focus();
   await expect(supply.getByRole('tooltip')).toHaveText('Demo IPA · Shared keg stock · 2026-12-07 · 35.00 L');
   await projected.press('Escape');
-  await expect(supply.getByRole('button',{name:'Demo lager · can (counted stock only) · 2026-12-07 · 3.55 L'})).toBeVisible();
+  await expect(supply.locator('.unprojected-supply').getByRole('row',{name:/Demo lager · can/})).toContainText('Insufficient sales history');
   await page.getByRole('button',{name:'Select Demo lager Packaged cans'}).click();
   await expect(page.getByText('10 cans equivalent',{exact:true})).toBeVisible();
   await expect(page.getByText('Purchased beer',{exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Select Demo lager Packaged cans'})).toHaveAttribute('aria-pressed','false');
-  await expect(supply.getByRole('button',{name:/Demo lager · can/})).toHaveCount(0);
+  await expect(supply.getByRole('row',{name:/Demo lager · can/})).toHaveCount(0);
   await expect(projected).toBeVisible();
   await expect(page.locator('.compact-beer')).toHaveCount(2);
   await expect(page.locator('.uncounted-section')).not.toHaveAttribute('open','');

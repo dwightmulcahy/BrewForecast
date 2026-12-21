@@ -40,6 +40,9 @@ test('dashboard pointer tooltips, pinned points and pool selection remain consis
   await ipa.click();
   await expect(ipa).toHaveAttribute('aria-pressed','false');
   await expect(first).toHaveCount(0);
+  await expect(chart.getByRole('heading',{name:'No projections available'})).toBeVisible();
+  await expect(chart.locator('svg')).toHaveCount(0);
+  await expect(chart).toContainText('Insufficient sales history · provisional: incomplete sales or mappings');
   await lager.click();
   await expect(chart).toContainText('No counted supply available for the selected pools.');
   await ipa.click();
